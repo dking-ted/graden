@@ -236,6 +236,10 @@ fun EditorScreen(vm: EditorViewModel) {
         if (vm.confirmTick > 0) view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
     }
 
+    /** What a drag of [a] carries: the whole pick when it is one of several picked files, else just itself. */
+    fun dragGroup(a: MediaAsset): List<MediaAsset> =
+        if (vm.mediaSelecting && a.id in vm.mediaPicked && vm.mediaPicked.size > 1) vm.pickedAssets() else listOf(a)
+
     /** Tells the timeline which lane and time the dragged media item is over. */
     fun hover() {
         val a = dragAsset
@@ -243,7 +247,7 @@ fun EditorScreen(vm: EditorViewModel) {
             val lanes = layoutLanes(timelineBounds.height, density, vm.tracks, 0, vm.laneScale, vm.timelineCompact)
             val lane = laneKeyAt(dragPos.y - timelineBounds.top + vm.laneScroll, lanes, with(density) { 3.dp.toPx() })
             val at = vm.playheadUs + ((dragPos.x - timelineBounds.center.x) / vm.pxPerSec * 1e6f).toLong()
-            if (a != null) vm.hoverDrop(a, lane, at) else if (dragText != null) vm.hoverText(lane, at)
+            if (a != null) vm.hoverDrop(a, lane, at, dragGroup(a).sumOf { it.durationUs }.coerceAtLeast(a.durationUs)) else if (dragText != null) vm.hoverText(lane, at)
         } else if (a != null) vm.hoverDrop(a, null, 0L) else vm.hoverText(null, 0L)
     }
 
@@ -285,7 +289,13 @@ fun EditorScreen(vm: EditorViewModel) {
                 },
                 onDragEnd = {
                     // A file from another project joins this one as it is dropped.
-                    dragAsset?.let { a -> if (vm.drop != null) vm.dropAsset(if (vm.assets[a.id]?.uri == a.uri) a else vm.adopt(a)) }
+                    dragAsset?.let { a ->
+                        if (vm.drop != null) {
+                            val group = dragGroup(a)
+                            if (group.size > 1) { vm.dropAssetGroup(group); vm.chooseSelecting(false) }
+                            else vm.dropAsset(if (vm.assets[a.id]?.uri == a.uri) a else vm.adopt(a))
+                        }
+                    }
                     dragText?.let { if (vm.drop != null) vm.dropText(it) }
                     vm.clearDrop()
                     vm.settle()
@@ -606,6 +616,12 @@ fun EditorScreen(vm: EditorViewModel) {
                     .border(1.5.dp, Color.White, RoundedCornerShape(10.dp))
             ) {
                 if (!a.isAudio) vm.thumbs.get(a, 0L, vm.proxies[a.id])?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                // Several picked files travel together: say how many.
+                val n = dragGroup(a).size
+                if (n > 1) Box(
+                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(24.dp).clip(CircleShape).background(Palette.Accent),
+                    contentAlignment = Alignment.Center,
+                ) { Text("$n", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }

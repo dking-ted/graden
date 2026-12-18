@@ -39,6 +39,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +121,13 @@ fun MediaWindow(
     var narrow by remember { mutableStateOf(true) }
     val dense = docked && narrow
     val dens = androidx.compose.ui.platform.LocalDensity.current
+    // The file open for watching (and where it is from: null is this project), and the one asked to be removed.
+    var preview by remember { mutableStateOf<Pair<MediaAsset, String?>?>(null) }
+    var removing by remember { mutableStateOf<MediaAsset?>(null) }
+    // Files that already have a clip on the timeline get a green tick.
+    val used = remember(vm.tracks, vm.assets) { vm.usedAssetIds() }
+    val selecting = vm.mediaSelecting
+    val picked = vm.mediaPicked
     Box(Modifier.fillMaxSize().onSizeChanged { narrow = with(dens) { it.width.toDp() } < 380.dp }) {
         if (shown && !docked) Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f * p.coerceIn(0f, 1f)))
@@ -166,7 +184,8 @@ fun MediaWindow(
                         busy > 0 -> "Analysing $busy…"
                         optimizing > 0 -> "Optimising $optimizing for smooth editing…"
                         pool.isEmpty() -> "Import videos, pictures and sound"
-                        else -> "Hold and drag onto the timeline"
+                        selecting -> "Tap clips to pick them, then add or drag them"
+                        else -> "Tap to watch · hold and drag onto the timeline"
                     },
                     onClose = if (docked) null else ({ vm.mediaBoxOpen = false }),
                     trailing = {
@@ -187,14 +206,22 @@ fun MediaWindow(
             if (tab == "Text") TextSection(vm, onTextDragStart, onDrag, onDragEnd)
             else LazyVerticalGrid(
                 // About three across on a phone; fewer in a narrow docked column, more in a wide one.
-                GridCells.Adaptive(if (dense) 52.dp else if (docked) 96.dp else 88.dp), Modifier.fillMaxSize(),
+                GridCells.Adaptive(if (dense) 52.dp else if (docked) 96.dp else 88.dp), Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = if (docked) PaddingValues(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp) else PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (docked) 5.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if (docked) 5.dp else 14.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         val n = assets.count { !vm.isBuiltIn(it) }
-                        Text(if (n == 1) "1 file" else "$n files", color = Kit.Dim, fontSize = if (docked) 11.sp else 13.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            if (selecting) "${picked.size} selected" else if (n == 1) "1 file" else "$n files",
+                            color = if (selecting) Kit.Accent else Kit.Dim, fontSize = if (docked) 11.sp else 13.sp, modifier = Modifier.weight(1f),
+                        )
+                        if (selecting && n > 0) Text("Select all", color = Kit.Text, fontSize = if (docked) 11.sp else 13.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clip(CircleShape).clickable { vm.pickAll(assets.filter { !vm.isBuiltIn(it) }) }.padding(horizontal = 8.dp, vertical = 6.dp))
+                        if (n > 0) Text(if (selecting) "Done" else "Select", color = if (selecting) Kit.Ink else Kit.Accent, fontSize = if (docked) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(CircleShape).then(if (selecting) Modifier.background(Kit.Accent) else Modifier)
+                                .clickable { vm.chooseSelecting(!selecting) }.padding(horizontal = 10.dp, vertical = 6.dp))
                         SortMenu(vm)
                     }
                 }
@@ -212,7 +239,12 @@ fun MediaWindow(
                 if (assets.isEmpty() && (tab != "All" || vm.importQueue.isEmpty())) item(span = { GridItemSpan(maxLineSpan) }) {
                     Empty(if (pool.isEmpty()) "Nothing here yet" else "No ${tab.lowercase()} in this project", if (pool.isEmpty()) onImport else null)
                 }
-                items(assets, key = { it.id }) { a -> androidx.compose.runtime.CompositionLocalProvider(LocalCompact provides dense) { AssetCard(vm, a, null, onDragStart, onDrag, onDragEnd) } }
+                items(assets, key = { it.id }) { a ->
+                    androidx.compose.runtime.CompositionLocalProvider(LocalCompact provides dense) {
+                        AssetCard(vm, a, null, onDragStart, onDrag, onDragEnd,
+                            used = a.id in used, selecting = selecting && !vm.isBuiltIn(a), pickIndex = picked.indexOf(a.id), onOpen = { preview = a to null })
+                    }
+                }
                 if (others.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.padding(top = 18.dp)) {
@@ -221,7 +253,122 @@ fun MediaWindow(
                             Text("Drag one in to use it here too", color = Kit.Dim, fontSize = 12.sp)
                         }
                     }
-                    items(others, key = { "o" + it.first + it.second.uri }) { (from, a) -> androidx.compose.runtime.CompositionLocalProvider(LocalCompact provides dense) { AssetCard(vm, a, from, onDragStart, onDrag, onDragEnd) } }
+                    items(others, key = { "o" + it.first + it.second.uri }) { (from, a) ->
+                        androidx.compose.runtime.CompositionLocalProvider(LocalCompact provides dense) {
+                            AssetCard(vm, a, from, onDragStart, onDrag, onDragEnd, used = false, selecting = false, pickIndex = -1, onOpen = { preview = a to from })
+                        }
+                    }
+                }
+            }
+            // Files are picked: put them on the timeline in the order they were picked (or hold one and drag them all).
+            if (selecting && tab != "Text") Row(
+                Modifier.fillMaxWidth().background(Kit.Raised).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (picked.isNotEmpty()) Text("Clear", color = Kit.Dim, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(CircleShape).clickable { vm.clearPicks() }.padding(horizontal = 10.dp, vertical = 10.dp))
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(CircleShape).background(if (picked.isNotEmpty()) Kit.Primary else SolidColor(Color(0xFF34363F)))
+                        .clickable(enabled = picked.isNotEmpty()) { vm.addPicked() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (picked.isEmpty()) "Pick clips to add" else "Add ${picked.size} to timeline",
+                        color = if (picked.isNotEmpty()) Kit.Ink else Kit.Dim, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+        preview?.let { (a, from) ->
+            MediaPreview(
+                vm, a, from, used = a.id in used, onClose = { preview = null },
+                onAdd = { preview = null; vm.addAsset(if (from == null) a else vm.adopt(a)) },
+                onRemove = if (from == null && !vm.isBuiltIn(a)) ({ preview = null; removing = a }) else null,
+            )
+        }
+        removing?.let { a ->
+            val n = vm.clipsUsing(a)
+            Confirm(
+                title = "Remove ${a.name}?",
+                text = if (n > 0) "It is used by $n clip${if (n == 1) "" else "s"} on the timeline. They will be removed too, and this can't be undone."
+                else "It is removed from this project. The file on your phone is not touched.",
+                yes = "Remove", no = "Keep",
+                onYes = { removing = null; vm.removeAsset(a) }, onNo = { removing = null },
+            )
+        }
+    }
+}
+
+/**
+ * A file opened full screen to watch (or listen to, or look at) before it goes on the timeline: the usual play and
+ * pause, a bar to move through it, and the buttons to add it or take it out of the project.
+ */
+@Composable
+private fun MediaPreview(
+    vm: EditorViewModel, a: MediaAsset, from: String?, used: Boolean,
+    onClose: () -> Unit, onAdd: () -> Unit, onRemove: (() -> Unit)?,
+) {
+    val ctx = LocalContext.current
+    var error by remember(a.uri) { mutableStateOf(false) }
+    val player = remember(a.uri) {
+        if (a.isImage) null else ExoPlayer.Builder(ctx).build().apply {
+            addListener(object : Player.Listener { override fun onPlayerError(e: PlaybackException) { error = true } })
+            setMediaItem(MediaItem.fromUri(android.net.Uri.parse(a.uri)))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player?.release() } }
+    // Whatever the editor was playing stops, so the two never talk over each other.
+    LaunchedEffect(Unit) { vm.pause() }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black)) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        (if (from != null) "From $from · " else "") + (if (a.isImage) specs(a) else clipLength(a.durationUs) + " · " + specs(a)),
+                        color = Color(0xFF9A9CA6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Lucide.X, "Close", tint = Color.White, modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose).padding(12.dp))
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (player != null) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { c ->
+                            PlayerView(c).apply {
+                                this.player = player
+                                useController = true
+                                // A picture's controls fade after a moment; a sound has nothing to see, so they stay.
+                                controllerShowTimeoutMs = if (a.isAudio) 0 else 3000
+                                setShowNextButton(false)
+                                setShowPreviousButton(false)
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                            }
+                        },
+                    )
+                    if (error) Text("This file can't be played here.", color = Kit.Bad, fontSize = 14.sp)
+                } else vm.thumbs.get(a, 0L, null)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            }
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onRemove != null) Icon(
+                    Lucide.Trash, "Remove from project", tint = Kit.Bad,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Kit.Raised).clickable(onClick = onRemove).padding(13.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Box(
+                        Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Kit.Primary).clickable(onClick = onAdd),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Lucide.Plus, null, tint = Kit.Ink, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (from != null) "Add to this project and timeline" else "Add to timeline", color = Kit.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (used) Text("Already on the timeline ✓", color = Ok, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
                 }
             }
         }
@@ -359,14 +506,19 @@ private fun AssetCard(
     onDragStart: (MediaAsset, Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
+    /** It already has a clip on the timeline: shows a green tick. */
+    used: Boolean,
+    /** The box is picking several files: a tap picks this one instead of opening it. */
+    selecting: Boolean,
+    /** Its place among the picked files (0 is the first); -1 if not picked. */
+    pickIndex: Int,
+    onOpen: () -> Unit,
 ) {
     val start by rememberUpdatedState(onDragStart)
     val drag by rememberUpdatedState(onDrag)
     val end by rememberUpdatedState(onDragEnd)
     val haptics = LocalHapticFeedback.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     val status = if (from == null) vm.statusOf(a) else null
     Column(
         Modifier
@@ -385,9 +537,10 @@ private fun AssetCard(
                     onDragCancel = { end() },
                 )
             }
-            .clickable { menu = true }
+            .clickable { if (selecting) vm.togglePick(a) else onOpen() }
     ) {
         val small = LocalCompact.current
+        val shape = if (small) SmallTileShape else TileShape
         Box(if (small) SmallTile else Tile) {
             if (a.isAudio) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF1C3D32), Color(0xFF11211C)))), contentAlignment = Alignment.Center) {
                 Icon(Lucide.Music, null, tint = Palette.AudioLabel, modifier = Modifier.size(if (small) 16.dp else 28.dp))
@@ -405,9 +558,11 @@ private fun AssetCard(
             val kind = when { a.isRaw -> "RAW"; a.isGif -> "GIF"; a.hdr -> "HDR"; else -> null }
             kind?.let {
                 val c = when (it) { "RAW" -> Color(0xFFFF6B6B); "GIF" -> Color(0xFFB794F6); else -> Color(0xFFFFC857) }
+                // Moves over a little when the picking ring takes the corner.
+                val startPad = if (selecting) (if (small) 22.dp else 32.dp) else (if (small) 3.dp else 6.dp)
                 Text(
                     it, color = Kit.Ink, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(if (small) 3.dp else 6.dp).clip(RoundedCornerShape(6.dp)).background(c).padding(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = startPad, top = if (small) 3.dp else 6.dp).clip(RoundedCornerShape(6.dp)).background(c).padding(horizontal = 4.dp, vertical = 0.dp),
                 )
             }
             if (!a.isImage) Tag(clipLength(a.durationUs), Modifier.align(Alignment.BottomEnd).padding(if (small) 2.dp else 6.dp), mono = true, small = small)
@@ -417,26 +572,23 @@ private fun AssetCard(
             if (status != null && !status.ready && status.percent == null) Box(
                 Modifier.align(Alignment.TopEnd).padding(7.dp).size(8.dp).clip(CircleShape).background(Kit.Accent)
             )
-            androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme(surface = Kit.Raised, surfaceContainer = Kit.Raised)) {
-                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-                    Text(a.name, color = Kit.Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).width(200.dp))
-                    Text("Hold and drag it onto the timeline", color = Kit.Faint, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp))
-                    if (from == null) androidx.compose.material3.DropdownMenuItem(
-                        { Text("Add to timeline", color = Kit.Text, fontSize = 15.sp) }, { menu = false; vm.addAsset(a) },
-                        leadingIcon = { Icon(Lucide.Plus, null, tint = Kit.Text, modifier = Modifier.size(16.dp)) },
-                    )
-                    if (from != null) androidx.compose.material3.DropdownMenuItem(
-                        { Text("Add to this project", color = Kit.Text, fontSize = 15.sp) }, { menu = false; vm.adopt(a) },
-                        leadingIcon = { Icon(Lucide.Plus, null, tint = Kit.Text, modifier = Modifier.size(16.dp)) },
-                    )
-                    else if (!vm.isBuiltIn(a)) androidx.compose.material3.DropdownMenuItem(
-                        { Text("Remove from project", color = Kit.Bad, fontSize = 15.sp) }, { menu = false; confirmDelete = true },
-                        leadingIcon = { Icon(Lucide.Trash, null, tint = Kit.Bad, modifier = Modifier.size(16.dp)) },
-                    )
-                }
+            // Green tick: it is already on the timeline.
+            if (used) Box(
+                Modifier.align(Alignment.TopEnd).padding(if (small) 3.dp else 6.dp).size(if (small) 14.dp else 22.dp).clip(CircleShape).background(Ok),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Lucide.Check, "On the timeline", tint = Color.Black, modifier = Modifier.size(if (small) 9.dp else 14.dp)) }
+            // Picking: a ring in the corner, filled with the file's number once picked, and a frame round the tile.
+            if (selecting) {
+                if (pickIndex >= 0) Box(Modifier.fillMaxSize().background(Kit.AccentSoft).border(2.5.dp, Kit.Accent, shape))
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(if (small) 3.dp else 6.dp).size(if (small) 16.dp else 24.dp).clip(CircleShape)
+                        .background(if (pickIndex >= 0) Kit.Accent else Color(0x66000000))
+                        .border(1.5.dp, if (pickIndex >= 0) Kit.Accent else Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { if (pickIndex >= 0) Text("${pickIndex + 1}", color = Kit.Ink, fontSize = if (small) 9.sp else 12.sp, fontWeight = FontWeight.Bold) }
             }
         }
-        // Docked, the tiles stand alone (the name is in the tap menu), so many more fit for quick dragging.
+        // Docked, the tiles stand alone (the name is in the preview), so many more fit for quick dragging.
         if (!LocalCompact.current) {
             Label(a.name)
             Text(
@@ -446,16 +598,6 @@ private fun AssetCard(
                 fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-    if (confirmDelete) {
-        val used = vm.clipsUsing(a)
-        Confirm(
-            title = "Remove ${a.name}?",
-            text = if (used > 0) "It is used by $used clip${if (used == 1) "" else "s"} on the timeline. They will be removed too, and this can't be undone."
-            else "It is removed from this project. The file on your phone is not touched.",
-            yes = "Remove", no = "Keep",
-            onYes = { confirmDelete = false; vm.removeAsset(a) }, onNo = { confirmDelete = false },
-        )
     }
 }
 
