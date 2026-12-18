@@ -1320,7 +1320,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A media item is being dragged over lane [laneKey] (null when outside the timeline) with its left edge at [timeUs]. */
-    fun hoverDrop(a: MediaAsset, laneKey: Int?, timeUs: Long) {
+    fun hoverDrop(a: MediaAsset, laneKey: Int?, timeUs: Long, spanUs: Long = a.durationUs) {
         if (laneKey == null) {
             clearDrop()
             return
@@ -1330,7 +1330,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             clearDrop()
             return
         }
-        drop = slot(target, timeUs, a.durationUs, null)
+        drop = slot(target, timeUs, spanUs, null)
     }
 
     /** The landing spot on [target] for a clip wanting to start at [wantUs]: snapped, then moved clear of other clips. */
@@ -1439,6 +1439,81 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastDropLane = Int.MIN_VALUE
         lastDropSlot = -1L
         lastPushFrom = -1L
+    }
+
+    // ---- picking several files in the media box ---------------------------------------------------------
+
+    /** The media box is in "select" mode: tapping a file picks it (and again un-picks it) instead of opening it. */
+    var mediaSelecting by mutableStateOf(false)
+    /** The files picked, in the order they were picked (that is the order they go onto the timeline). */
+    var mediaPicked by mutableStateOf<List<Int>>(emptyList())
+        private set
+
+    fun chooseSelecting(on: Boolean) {
+        mediaSelecting = on
+        if (!on) mediaPicked = emptyList()
+    }
+    fun togglePick(a: MediaAsset) {
+        mediaPicked = if (a.id in mediaPicked) mediaPicked - a.id else mediaPicked + a.id
+    }
+    fun pickAll(list: List<MediaAsset>) { mediaPicked = (mediaPicked + list.map { it.id }).distinct() }
+    fun clearPicks() { mediaPicked = emptyList() }
+    /** The picked files that are still in the project, in picked order. */
+    fun pickedAssets(): List<MediaAsset> = mediaPicked.mapNotNull { assets[it] }
+
+    /** Puts every picked file one after another at the end of the timeline, then leaves select mode. */
+    fun addPicked() {
+        val list = pickedAssets()
+        if (list.isEmpty()) return
+        addAssets(list)
+        chooseSelecting(false)
+    }
+
+    /** Every file that has a clip on the timeline (a reversed copy counts for the file it was made from). */
+    fun usedAssetIds(): Set<Int> {
+        val out = HashSet<Int>()
+        for (t in tracks) for (c in t.clips) {
+            out.add(c.assetId)
+            assets[c.assetId]?.reverseOf?.takeIf { it >= 0 }?.let { out.add(it) }
+        }
+        return out
+    }
+
+    /**
+     * Several files dropped together at the spot [drop] shows: on V0 they go in as consecutive cuts, in order, and what
+     * follows moves along by all of them; on another lane they go one after another from the spot.
+     */
+    fun dropAssetGroup(list: List<MediaAsset>) {
+        if (list.size < 2) { list.firstOrNull()?.let { dropAsset(it) }; return }
+        val d = drop ?: return
+        clearDrop()
+        confirmTick++
+        fun clipOf(a: MediaAsset) = Clip(nextClipId++, a.id, 0L, if (a.isImage && a.durationUs <= 0L) photoUs else a.durationUs)
+        val lead = list.first()
+        val same = list.filter { it.isAudio == lead.isAudio }
+        val rest = list.filter { it.isAudio != lead.isAudio }
+        val clips = same.map(::clipOf)
+        var ts = tracks
+        if (d.trackId == V0) {
+            clips.forEachIndexed { i, c -> ts = insertV0(ts, c, d.index + i) }
+            ts = ripple(ts, d.startUs, clips.sumOf { it.durationUs })
+        } else {
+            ts = pushed(ts, d, null)
+            var at = d.startUs
+            for (c in clips) { ts = insert(ts, c, d.trackId, !lead.isAudio, at); at += c.durationUs }
+        }
+        // Files of the other kind (sound among pictures, or the reverse) go where a single tap would put them.
+        var last = clips.lastOrNull()?.id
+        for (a in rest) {
+            val c = clipOf(a)
+            ts = if (a.isAudio) {
+                val t = ts.filter { !it.video && it.id !in lockedTracks }.minByOrNull { it.id }
+                insert(ts, c, t?.id ?: NEW_AUDIO, false, d.startUs)
+            } else if (V0 !in lockedTracks) insert(ts, c, V0, true, ts.first { it.id == V0 }.endUs) else ts
+            last = c.id
+        }
+        commit(ts)
+        selectedClipId = last
     }
 
     fun dropAsset(a: MediaAsset) {
