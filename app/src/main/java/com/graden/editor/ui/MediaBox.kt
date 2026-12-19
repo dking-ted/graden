@@ -759,6 +759,18 @@ fun ImportWindow(vm: EditorViewModel) {
                 else "Keep Graden open while your clips get ready.",
                 color = if (unreadable > 0) Kit.Bad else Kit.Dim, fontSize = 12.sp,
             )
+            // A proxy that keeps failing would leave this window at 0% for ever: say why, and offer a way on.
+            val why = if (finished) null else clips.firstNotNullOfOrNull { a -> if (vm.statusOf(a).ready) null else vm.proxyFailures[a.id] }
+            if (why != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(why, color = Kit.Bad, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kit.Raised)
+                        .clickable { vm.useOriginalsForImport() }.padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Skip proxies and use the original files", color = Kit.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }
         }
     }
     if (confirmClose) Confirm(
