@@ -2144,6 +2144,8 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
     if (sound) Tool(Lucide.Captions, "Captions", tinted = true) { vm.pause(); vm.openCaptions(vm.selectedClipId) }
     // A video's sound copied out onto its own lane; the video keeps its sound until muted on its Sound page.
     if (kind == Selection.VIDEO) Tool(Lucide.Volume, "Extract") { vm.extractSound() }
+    // The same, and the video is muted: the sound lives on its own lane from now on.
+    if (kind == Selection.VIDEO) Tool(Lucide.VolumeX, "Detach") { vm.detachSound() }
     if (sound) Tool(Lucide.AudioWave, "Mark beats", width = 64.dp, tinted = true) { vm.openBeats() }
     if (kind != Selection.PICTURE) Tool(Lucide.Gauge, "Speed") { vm.openTrim(bySpeed = true) }
     Tool(Lucide.Copy, "Duplicate") { vm.duplicateSelected() }
