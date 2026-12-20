@@ -4145,11 +4145,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val l = selectedClipId?.let(::locate) ?: return
         val a = assets[l.clip.assetId] ?: return
         if (!a.hasAudio || a.isAudio || l.trackId in lockedTracks) return
+        // The picture and its sound go into one group, so they still move together (a clip already in a group keeps it).
+        val group = if (l.clip.group != 0L) l.clip.group else (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1
         // The detached sound is always heard, even if the video had been muted before.
-        val copy = l.clip.copy(id = nextClipId++, transition = null, animIn = null, animOut = null, tf = Tf(), snd = l.clip.snd.copy(muted = false))
+        val copy = l.clip.copy(id = nextClipId++, transition = null, animIn = null, animOut = null, tf = Tf(), snd = l.clip.snd.copy(muted = false), group = group)
         val list = tracks.map { t ->
             if (t.id != l.trackId) t
-            else t.copy(clips = t.clips.map { x -> if (x.id == l.clip.id) x.copy(snd = x.snd.copy(muted = true)) else x })
+            else t.copy(clips = t.clips.map { x -> if (x.id == l.clip.id) x.copy(snd = x.snd.copy(muted = true), group = group) else x })
         }.toMutableList()
         list.add(0, Track(nextTrackId++, false, listOf(copy), nextName(false, list)))
         commit(list)
