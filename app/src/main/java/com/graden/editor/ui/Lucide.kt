@@ -83,6 +83,7 @@ object Lucide {
     private const val Speaker = "M11 4.7 a0.7 0.7 0 0 0 -1.2 -0.5 L6.41 7.59 A1.4 1.4 0 0 1 5.42 8 H3 a1 1 0 0 0 -1 1 v6 a1 1 0 0 0 1 1 h2.42 a1.4 1.4 0 0 1 1 0.41 l3.38 3.39 A0.7 0.7 0 0 0 11 19.3 Z"
     val Volume by lazy { icon(Speaker, "M16 9 a5 5 0 0 1 0 6", "M19.36 18.36 a9 9 0 0 0 0 -12.73") }
     val VolumeX by lazy { icon(Speaker, "M22 9 l-6 6", "M16 9 l6 6") }
+    val Mic by lazy { icon("M12 2 a3 3 0 0 0 -3 3 v7 a3 3 0 0 0 6 0 V5 a3 3 0 0 0 -3 -3 Z", "M19 10 v2 a7 7 0 0 1 -14 0 v-2", "M12 19 v3") }
     val Plus by lazy { icon("M5 12 h14", "M12 5 v14") }
     val Minus by lazy { icon("M5 12 h14") }
     val Magnet by lazy {
