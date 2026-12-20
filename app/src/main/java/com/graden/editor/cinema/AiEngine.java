@@ -46,7 +46,7 @@ public final class AiEngine implements AutoCloseable {
             if(handle!=0){final long h=handle;o.addDelegate(new Delegate(){public long getNativeHandle(){return h;}});
                 // Some Hexagon chips (seen on Snapdragon 7 Gen 3) refuse a graph when it is finalised. Then the model runs on the CPU.
                 try{r=new Interpreter(f,o);onNpu=true;}catch(Throwable e){android.util.Log.w("Cinema","NPU refused "+model+", using CPU",e);nClose(handle);handle=0;o=new Interpreter.Options();}}
-            if(r==null){o.setNumThreads(Math.max(2,Math.min(7,Runtime.getRuntime().availableProcessors()-1)));r=new Interpreter(f,o);}
+            if(r==null){o.setNumThreads(threadsFor(model));r=new Interpreter(f,o);}
             run=r;
         }
         public void close(){run.close();if(handle!=0)nClose(handle);handle=0;}
@@ -65,6 +65,9 @@ public final class AiEngine implements AutoCloseable {
         void run(){src.rewind();pha.rewind();fgr.rewind();for(Object b:in)((ByteBuffer)b).rewind();for(Object b:out.values())((ByteBuffer)b).rewind();net.run.runForMultipleInputsOutputs(in,out);for(Map.Entry<Integer,Integer> e:state.entrySet()){Object x=in[e.getValue()];in[e.getValue()]=out.get(e.getKey());out.put(e.getKey(),x);}pha.rewind();fgr.rewind();}
         public void close(){net.close();}
     }
+    private ByteBuffer depthIn,depthOut;
+    /** CPU threads for one model. Light: the three models share the cores instead of each asking for nearly all of them. */
+    private int threadsFor(String model){int cores=Runtime.getRuntime().availableProcessors();if(!Tier.light(context))return Math.max(2,Math.min(7,cores-1));return model.startsWith("depth")?Math.max(2,cores/2):Math.max(2,cores/4);}
     private float[] previousDepth;
     private int[] previousRgb;
     private final SceneDepth sceneDepth=new SceneDepth();
@@ -110,7 +113,7 @@ public final class AiEngine implements AutoCloseable {
         int[] rgb=new int[dw*dh];small.getPixels(rgb,0,dw,0,0,dw,dh);
         float[] values;
         {   // The NPU model takes a fixed 518 square; its answer is resampled to the original's size.
-            Bitmap square=Bitmap.createScaledBitmap(input,DEPTH,DEPTH,true);ByteBuffer in=ByteBuffer.allocateDirect(DEPTH*DEPTH*12).order(ByteOrder.nativeOrder()),out=ByteBuffer.allocateDirect(DEPTH*DEPTH*4).order(ByteOrder.nativeOrder());
+            Bitmap square=Bitmap.createScaledBitmap(input,DEPTH,DEPTH,true);if(depthIn==null){depthIn=ByteBuffer.allocateDirect(DEPTH*DEPTH*12).order(ByteOrder.nativeOrder());depthOut=ByteBuffer.allocateDirect(DEPTH*DEPTH*4).order(ByteOrder.nativeOrder());}ByteBuffer in=depthIn,out=depthOut;in.clear();out.clear();
             rgb(square,in);if(square!=input)square.recycle();in.rewind();depth.run.run(in,out);out.rewind();float[] raw=new float[DEPTH*DEPTH];out.asFloatBuffer().get(raw);values=new float[dw*dh];
             for(int y=0;y<dh;y++){float sy=(y+.5f)/dh*DEPTH-.5f;int y0=Math.max(0,(int)Math.floor(sy)),y1=Math.min(DEPTH-1,y0+1);float fy=Math.max(0,sy-y0);for(int x=0;x<dw;x++){float sx=(x+.5f)/dw*DEPTH-.5f;int x0=Math.max(0,(int)Math.floor(sx)),x1=Math.min(DEPTH-1,x0+1);float fx=Math.max(0,sx-x0);values[y*dw+x]=(raw[y0*DEPTH+x0]*(1-fx)+raw[y0*DEPTH+x1]*fx)*(1-fy)+(raw[y1*DEPTH+x0]*(1-fx)+raw[y1*DEPTH+x1]*fx)*fy;}}
         }

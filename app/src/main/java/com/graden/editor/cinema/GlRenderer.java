@@ -45,8 +45,18 @@ public final class GlRenderer implements AutoCloseable {
     private static void bind(int program,String name,int texture,int unit,int target){glActiveTexture(GL_TEXTURE0+unit);glBindTexture(target,texture);glUniform1i(glGetUniformLocation(program,name),unit);}
     private void draw(int p,int target,int w,int h){glBindFramebuffer(GL_FRAMEBUFFER,target);glViewport(0,0,w,h);int pos=glGetAttribLocation(p,"aPosition");quad.position(0);glEnableVertexAttribArray(pos);glVertexAttribPointer(pos,2,GL_FLOAT,false,0,quad);glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(pos);check("render");}
     private static void upload(int tex,Bitmap bitmap){upload(tex,bitmap,false);}
-    public static void upload(int tex,Bitmap bitmap,boolean premultiply){
-        int w=bitmap.getWidth(),h=bitmap.getHeight();int[] pixels=new int[w*h];bitmap.getPixels(pixels,0,w,0,0,w,h);
+    private static ByteBuffer uploadBytes;
+    public static synchronized void upload(int tex,Bitmap bitmap,boolean premultiply){
+        int w=bitmap.getWidth(),h=bitmap.getHeight();
+        // Fast path: an ARGB_8888 bitmap already holds its bytes in R,G,B,A order, so they go to the GPU as they are, with no
+        // per-pixel loop and no new buffer each time. (The shader reads only the matte's alpha, so a straight-alpha foreground is fine.)
+        if(bitmap.getConfig()==Bitmap.Config.ARGB_8888&&bitmap.getRowBytes()==w*4){
+            if(uploadBytes==null||uploadBytes.capacity()<w*h*4)uploadBytes=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder());
+            uploadBytes.clear();bitmap.copyPixelsToBuffer(uploadBytes);uploadBytes.position(0);uploadBytes.limit(w*h*4);
+            glBindTexture(GL_TEXTURE_2D,tex);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,uploadBytes);
+            return;
+        }
+        int[] pixels=new int[w*h];bitmap.getPixels(pixels,0,w,0,0,w,h);
         ByteBuffer bytes=ByteBuffer.allocateDirect(w*h*4);for(int p:pixels){int a=p>>>24,r=p>>16&255,g=p>>8&255,b=p&255;if(premultiply){r=(r*a+127)/255;g=(g*a+127)/255;b=(b*a+127)/255;}bytes.put((byte)r);bytes.put((byte)g);bytes.put((byte)b);bytes.put((byte)a);}bytes.flip();
         glBindTexture(GL_TEXTURE_2D,tex);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,bytes);
     }
