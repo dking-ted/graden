@@ -276,12 +276,10 @@ private fun AnalyseTab(vm: EditorViewModel, done: Boolean) {
     val sizes = listOf(960, 1280, 1920)
     Seg(listOf("Fast", "Balanced", "Fine"), sizes.indexOf(vm.cinemaEdge)) { vm.cinemaEdge = sizes[it] }
     Text("${vm.cinemaEdge}px  ·  smaller is faster, with slightly softer hair edges", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
-    val phone = androidx.compose.ui.platform.LocalContext.current
-    var tier by remember { mutableStateOf(com.graden.editor.cinema.Tier.mode(phone)) }
-    Spacer(Modifier.height(12.dp))
-    Head("Phone mode")
-    Seg(listOf("Auto", "Light", "Full"), tier) { tier = it; com.graden.editor.cinema.Tier.setMode(phone, it) }
-    Text(if (com.graden.editor.cinema.Tier.light(phone)) "Light: analyses about 10 frames a second at 960px, with a cheaper preview, so weaker phones stay cool and finish sooner. Analysis changes from the next run; the preview changes at once." else "Full: every frame, at the size above. Best on a fast phone.", color = Pro.Faint, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
+    Head("Speed")
+    val rates = listOf(12, 20, 60)
+    Seg(listOf("Fast", "Balanced", "Every frame"), rates.indexOf(vm.cinemaFps)) { vm.cinemaFps = rates[it] }
+    Text(if (vm.cinemaFps >= 60) "Analyses every frame: slowest, smoothest" else "Up to ${vm.cinemaFps} frames a second are analysed; the rest follow the nearest one", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
     Text(if (CinemaModels.hexagon == null) "This phone has no supported NPU, so analysis runs on the CPU and takes longer" else "Runs once per file on this phone's NPU", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp, start = 2.dp))
     if (!vm.cinemaInstalled) Text("First use downloads the engine, about ${CinemaModels.downloadMb} MB", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp, start = 2.dp))
     Spacer(Modifier.height(14.dp))
