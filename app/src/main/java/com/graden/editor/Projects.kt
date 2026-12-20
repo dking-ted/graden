@@ -186,22 +186,43 @@ class Projects(private val context: Context) {
         val pdir = File(root, nid).apply { mkdirs() }
         val media = File(context.filesDir, "imported/$nid").apply { mkdirs() }
         val stage = File(context.cacheDir, "import_$nid").apply { mkdirs() }
+        try {
+            return importBundleInto(input, nid, pdir, media, stage)
+        } catch (e: Throwable) {
+            // Whatever went wrong, leave no half-opened project behind.
+            pdir.deleteRecursively(); media.deleteRecursively(); stage.deleteRecursively()
+            throw e
+        }
+    }
+
+    private fun importBundleInto(input: java.io.InputStream, nid: String, pdir: File, media: File, stage: File): String {
         var manifest: org.json.JSONObject? = null
+        var entries = 0
         java.util.zip.ZipInputStream(input.buffered(1 shl 16)).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
-                val n = e.name
-                if (e.isDirectory || n.contains("..")) continue
+                entries++
+                // Entry names are read as folders, so a file zipped again inside a wrapping folder (or by a file
+                // manager that uses backslashes) still opens. Only a real ".." step is refused.
+                val parts = e.name.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+                if (e.isDirectory || parts.isEmpty() || parts.any { it == ".." }) continue
+                val at = parts.indexOfFirst { it == "project" || it == "media" || it == "cache" }.takeIf { it in 0..1 } ?: -1
+                val rel = if (at >= 0) parts.drop(at + 1).joinToString("/") else ""
                 when {
-                    n == "manifest.json" -> manifest = org.json.JSONObject(z.readBytes().decodeToString())
-                    n.startsWith("project/") -> File(pdir, n.removePrefix("project/")).apply { parentFile?.mkdirs() }.outputStream().use { z.copyTo(it) }
-                    n.startsWith("media/") -> File(media, n.removePrefix("media/")).outputStream().use { z.copyTo(it) }
-                    n.startsWith("cache/") -> File(stage, n.removePrefix("cache/")).apply { parentFile?.mkdirs() }.outputStream().use { z.copyTo(it) }
+                    at < 0 && parts.last() == "manifest.json" && parts.size <= 2 -> manifest = org.json.JSONObject(z.readBytes().decodeToString())
+                    at < 0 && parts.last() == "project.json" && parts.size <= 2 -> File(pdir, "project.json").outputStream().use { z.copyTo(it) }
+                    at >= 0 && rel.isNotEmpty() -> {
+                        val base = when (parts[at]) { "project" -> pdir; "media" -> media; else -> stage }
+                        File(base, rel).apply { parentFile?.mkdirs() }.outputStream().use { z.copyTo(it) }
+                    }
                 }
             }
         }
         val st = store(nid)
-        val l = st.load() ?: run { pdir.deleteRecursively(); media.deleteRecursively(); stage.deleteRecursively(); error("Not a Graden project") }
+        val l = st.load() ?: error(
+            if (entries == 0) "This isn't a .graden file (it has nothing in it)"
+            else "No readable project in this file (${st.lastError ?: "project.json is missing"})"
+        )
         val byId = HashMap<Int, org.json.JSONObject>()
         manifest?.optJSONArray("assets")?.let { arr -> for (i in 0 until arr.length()) arr.getJSONObject(i).let { byId[it.getInt("id")] = it } }
         val renames = HashMap<String, String>()

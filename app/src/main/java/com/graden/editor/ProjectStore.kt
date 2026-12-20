@@ -179,6 +179,9 @@ class ProjectStore(private val dir: File) {
     class Loaded(val assets: Map<Int, MediaAsset>, val tracks: List<Track>, val ui: UiState, val meta: ProjectMeta)
 
     /** The project, or the backup if the project cannot be read. */
+    /** Why the last read failed, so a project that won't open can say what is wrong with it. */
+    @Volatile var lastError: String? = null
+
     fun load(): Loaded? = read(file) ?: read(backup)
 
     private fun read(from: File): Loaded? {
@@ -190,9 +193,9 @@ class ProjectStore(private val dir: File) {
             for (i in 0 until aa.length()) {
                 val o = aa.getJSONObject(i)
                 assets[o.getInt("id")] = MediaAsset(
-                    o.getInt("id"), o.getString("uri"), o.getString("name"), o.getLong("durationUs"),
-                    o.getInt("width"), o.getInt("height"), o.getDouble("fps").toFloat(),
-                    o.getBoolean("hasAudio"), o.getBoolean("hdr"), o.getString("mime"), o.optInt("tier", 0),
+                    o.getInt("id"), o.getString("uri"), o.optString("name", "clip"), o.optLong("durationUs"),
+                    o.optInt("width"), o.optInt("height"), o.optDouble("fps", 30.0).toFloat(),
+                    o.optBoolean("hasAudio"), o.optBoolean("hdr"), o.optString("mime"), o.optInt("tier", 0),
                     o.optInt("revOf", -1), o.optLong("revIn", 0L), o.optLong("revOut", 0L),
                     o.optString("raw").ifEmpty { null }, o.optString("rawCal").ifEmpty { null }, o.optBoolean("rawHalf"), o.optBoolean("rawShade", true), o.optBoolean("fr"), o.optBoolean("hlg"),
                     o.optString("rawDev").ifEmpty { null }, o.optLong("bytes"), o.optLong("date"),
@@ -224,6 +227,7 @@ class ProjectStore(private val dir: File) {
             val meta = ProjectMeta.fromJson(root.optJSONObject("meta"), ProjectMeta.defaultName(from.lastModified()), from.lastModified())
             Loaded(assets, ordered, ui, meta)
         } catch (e: Exception) {
+            lastError = "${e.javaClass.simpleName}: ${e.message}"
             null
         }
     }
