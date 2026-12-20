@@ -90,10 +90,10 @@ internal fun ColumnScope.BeatsDock(vm: EditorViewModel) {
                 "Beats", (if (list.isEmpty()) "None yet" else if (list.size == 1) "1 beat" else "${list.size} beats") + (if (narrow) "" else " · $name"),
                 onCancel = null, onDone = { vm.closeBeats() },
             ) {
-                if (short) SoonChip { vm.say("Auto beats is coming soon") }
+                if (short) AutoChip(vm.autoBeatsBusy) { vm.autoBeats() }
                 RateSwitch(vm)
             }
-            if (!short) AutoBeats { vm.say("Auto beats is coming soon") }
+            if (!short) AutoBeats(vm.autoBeatsBusy) { vm.autoBeats() }
             BeatStrip(vm, c, list, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp))
             Keys(vm, c, list, if (short) 46.dp else 56.dp)
         }
@@ -114,35 +114,33 @@ private fun RateSwitch(vm: EditorViewModel) {
     }
 }
 
+/** Finds the beats by itself. */
 @Composable
-private fun AutoBeats(onClick: () -> Unit) {
+private fun AutoBeats(busy: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(13.dp)
     Row(
         Modifier.padding(horizontal = 12.dp, vertical = 3.dp).fillMaxWidth().height(40.dp).clip(shape).background(Color(0x14FFFFFF)).border(1.dp, Kit.Rim, shape)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
+            .clickable(enabled = !busy, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Lucide.Sparkles, null, tint = Kit.Dim, modifier = Modifier.size(17.dp))
+        Icon(Lucide.Sparkles, null, tint = Palette.Accent, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(10.dp))
-        Text("Auto beats", color = Kit.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        SoonTag()
+        Text(if (busy) "Finding the beat…" else "Auto beats", color = Kit.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        if (!busy) Text("Finds them for you", color = Kit.Dim, fontSize = 11.sp, maxLines = 1)
     }
 }
 
 @Composable
-private fun SoonChip(onClick: () -> Unit) {
-    Row(Modifier.height(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(0x14FFFFFF)).clickable(onClick = onClick).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Lucide.Sparkles, "Auto beats", tint = Kit.Dim, modifier = Modifier.size(15.dp))
+private fun AutoChip(busy: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.height(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(0x14FFFFFF)).clickable(enabled = !busy, onClick = onClick).padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Lucide.Sparkles, "Auto beats", tint = Palette.Accent, modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(5.dp))
-        SoonTag()
+        Text(if (busy) "Finding…" else "Auto", color = Kit.Text, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
-
-@Composable
-private fun SoonTag() = Text(
-    "SOON", color = Kit.Ink, fontSize = 8.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp,
-    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Palette.Accent).padding(horizontal = 5.dp, vertical = 2.dp),
-)
 
 /** Clear, the beat before, the beat key, the beat after, play. */
 @Composable
