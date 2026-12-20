@@ -1743,6 +1743,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeBeats() {
+        autoBeatsCancel = true
         if (isPlaying) pause()
         choosePlayRate(1f)
         beatsClipId = null
@@ -1804,6 +1805,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpBeat(forward: Boolean) {
         val list = beatsClipId?.let { beats[it] } ?: return
         (if (forward) list.firstOrNull { it.timeUs > playheadUs + 4_000 } else list.lastOrNull { it.timeUs < playheadUs - 4_000 })?.let { seek(it.timeUs) }
+    }
+
+    /** The beats of the clip being marked are being found by themselves. */
+    var autoBeatsBusy by mutableStateOf(false)
+        private set
+    @Volatile private var autoBeatsCancel = false
+
+    /**
+     * Finds the beats of the clip's sound by itself (see [BeatDetector]) and marks them, in place of those marked in what
+     * the clip plays; the beats trimmed out of view stay. One undo step takes them away again.
+     */
+    fun autoBeats() {
+        val c = beatsClip() ?: return
+        val a = assets[c.assetId] ?: return
+        if (autoBeatsBusy) return
+        if (locate(c.id)?.trackId in lockedTracks) { say("This lane is locked"); return }
+        val id = c.id
+        val from = c.inUs
+        val to = c.outUs
+        if (to - from < 3_000_000L) { say("Too short to find a beat in"); return }
+        autoBeatsBusy = true
+        autoBeatsCancel = false
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { BeatDetector.detect(getApplication<Application>(), android.net.Uri.parse(a.uri), from, to) { autoBeatsCancel } }.getOrNull()
+            }
+            autoBeatsBusy = false
+            if (autoBeatsCancel) return@launch
+            val cur = locate(id)?.clip ?: return@launch
+            if (r == null) { say("Couldn't find a steady beat in this sound"); return@launch }
+            setBeats(id, (cur.beats.filter { it !in from until to } + r.beatsUs).sorted())
+            say("${r.beatsUs.size} beats · ${if (r.bpm % 1f == 0f) r.bpm.toInt().toString() else "%.1f".format(r.bpm)} BPM")
+        }
     }
 
     // ---- markers -----------------------------------------------------------------------------------------------------
