@@ -128,6 +128,8 @@ internal fun ClipActionBar(vm: EditorViewModel, l: com.graden.editor.EditorViewM
                 Action(null, "Curve", curve = true, enabled = vm.curveSegment() != null) { vm.openCurve() }
                 Seam()
             }
+            val grouped = l.clip.group != 0L
+            Action(Lucide.Planes, if (grouped) "Ungroup" else "Group") { if (grouped) vm.ungroupSelected() else vm.startGroupPick() }
             Action(Lucide.Lock, "Lock") { vm.toggleLock(l.trackId) }
             Action(Lucide.Copy, "Duplicate") { vm.duplicateSelected() }
             Seam()

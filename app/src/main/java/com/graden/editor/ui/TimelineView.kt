@@ -594,6 +594,9 @@ fun TimelineView(vm: EditorViewModel, modifier: Modifier = Modifier) {
             val ph = vm.playheadUs
             val moving = vm.movingClipId
             val selectedId = vm.selectedClipId
+            // Groups: the colour strip on their clips, and the clips picked so far while a group is being made.
+            val picking = vm.groupPick
+            val selGroup = if (selectedId == null) 0L else vm.locate(selectedId)?.clip?.group ?: 0L
             val beats = vm.beats
             vm.waves.version // redraw when a waveform arrives
             val thumbVersion = thumbTick.intValue // and, at most three times a second, when filmstrip pictures do
@@ -675,6 +678,8 @@ fun TimelineView(vm: EditorViewModel, modifier: Modifier = Modifier) {
                     val cap = clip.caption
                     if (cap != null) {
                         drawCaptionBlock(g, cap, xOf(clip.startUs) + push, xOf(clip.endUs) - 2.5f * g.dp + push, top + 3 * g.dp, h - 6 * g.dp, clip.id == moving)
+                        if (clip.group != 0L || (picking != null && clip.id in picking))
+                            drawGroupMark(g.dp, g.corner, clip.group, xOf(clip.startUs) + push, xOf(clip.endUs) - 2.5f * g.dp + push, top + 3 * g.dp, h - 6 * g.dp, picking != null && clip.id in picking, clip.group != 0L && clip.group == selGroup)
                         continue
                     }
                     val a = assets[clip.assetId]
@@ -713,6 +718,8 @@ fun TimelineView(vm: EditorViewModel, modifier: Modifier = Modifier) {
                         g, paints, path, icons, a, peaks, track.video, alt, clip.inUs, clip.durationUs,
                         bx0, bx1, by, bh, usPerPx, lifted, clip.snd, norm, clip.speed, rev, thumb, clip.blend, selected,
                     )
+                    if (clip.group != 0L || (picking != null && clip.id in picking))
+                        drawGroupMark(g.dp, g.corner, clip.group, bx0, bx1, by, bh, picking != null && clip.id in picking, clip.group != 0L && clip.group == selGroup)
                 }
                 // On every cut of a video lane: a "+" to add a transition, or the transition that is there.
                 if (track.pictures && moving == null) for (ci in ordered.firstEndingAfter(laneClips, tL) until laneClips.size) {
@@ -964,6 +971,41 @@ fun TimelineView(vm: EditorViewModel, modifier: Modifier = Modifier) {
                 ClipActionBar(vm, l, bar, g.rulerH, g.headerW, { la.top.value - vm.laneScroll }, { la.height.value })
             }
         }
+        vm.groupPick?.let { picked -> GroupBanner(vm, picked.size, Modifier.align(Alignment.TopCenter).padding(top = rulerDp + 6.dp)) }
+    }
+}
+
+/** The colours a group's strip can take, by its number. */
+private val GROUP_COLORS = listOf(Color(0xFFFFB020), Color(0xFF29D3A5), Color(0xFFFF6B9A), Color(0xFF8E7CFF), Color(0xFF4DB8FF), Color(0xFFB6E34A))
+
+/**
+ * A strip along the top of a clip that is in a group, in the group's colour; white while the clip is picked for a
+ * group; and a thin frame round every clip of the group the selected clip is in.
+ */
+private fun DrawScope.drawGroupMark(dp: Float, corner: Float, group: Long, x0: Float, x1: Float, y: Float, h: Float, picked: Boolean, lit: Boolean) {
+    val ink = if (picked) Color.White else GROUP_COLORS[(group % GROUP_COLORS.size).toInt().coerceAtLeast(0)]
+    val w = (x1 - x0).coerceAtLeast(0f)
+    if (w < 3 * dp) return
+    drawRoundRect(ink, Offset(x0 + 2 * dp, y + 1.5f * dp), Size((w - 4 * dp).coerceAtLeast(2 * dp), 3 * dp), CornerRadius(1.5f * dp))
+    if (lit || picked) drawRoundRect(ink.copy(alpha = 0.9f), Offset(x0, y), Size(w, h), CornerRadius(corner), style = Stroke(1.5f * dp))
+}
+
+/** The bar shown while clips are being picked for a group. */
+@Composable
+private fun GroupBanner(vm: EditorViewModel, count: Int, modifier: Modifier) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.shadow(12.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+            .background(Color(0xF22A2B33)).border(1.dp, Color(0x29FFFFFF), shape)
+            .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures { } }
+            .padding(start = 12.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (count < 2) "Tap clips to group" else "$count clips picked", color = Palette.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        Text("Cancel", color = Palette.TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { vm.cancelGroupPick() }.padding(horizontal = 10.dp, vertical = 11.dp))
+        Text("Done", color = if (count >= 2) Palette.Accent else Palette.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { vm.finishGroupPick() }.padding(horizontal = 10.dp, vertical = 11.dp))
     }
 }
 
