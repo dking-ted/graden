@@ -892,8 +892,8 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
     com.graden.editor.RecomposeProbe.hit("HostBar")
     BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp, end = 6.dp)) {
     // The buttons draw together a little on a narrow bar, to leave room for the name.
-    val slot = ((maxWidth - 132.dp) / 7).coerceIn(30.dp, 38.dp)
-    val named = maxWidth - slot * 7 >= 129.dp
+    val slot = ((maxWidth - 132.dp) / 8).coerceIn(28.dp, 38.dp)
+    val named = maxWidth - slot * 8 >= 129.dp
     androidx.compose.runtime.CompositionLocalProvider(LocalBarSlot provides slot) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         // Back to the projects: the arrow with the app's mark and name, one key. (The project's own name is in the "i" panel.)
@@ -922,6 +922,8 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
             val busy = vm.importQueue.any { !it.failed } || vm.assets.values.any { !vm.statusOf(it).ready }
             if (busy) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(6.dp).clip(CircleShape).background(Palette.Accent))
         }
+        // Text: adds a heading at the playhead and opens it for editing (the media box's Text section has the other styles).
+        BarIcon(Lucide.TypeT, "Add text") { vm.pause(); vm.addText(com.graden.editor.TextPresets.QUICK[0].cap) }
         VoiceButton(vm)
         BarIcon(Lucide.Captions, "Auto captions", tint = if (vm.captionRun != null) Palette.Accent else Palette.Text) { vm.pause(); vm.openCaptions(null) }
         BarIcon(Lucide.Info, "Project and clip details", tint = if (vm.infoOpen) Palette.Accent else Palette.Text) { vm.infoOpen = !vm.infoOpen }
