@@ -85,7 +85,7 @@ object ExportJob {
         fps = project.meta.fps
         val app = context.applicationContext
         ExportService.start(app)
-        thread = Thread({ ExportEngine(app, project, s, enc).run() }, "export").apply {
+        thread = Thread({ boostExportThread(); ExportEngine(app, project, s, enc).run() }, "export").apply {
             priority = Thread.NORM_PRIORITY + 1
             start()
         }
@@ -598,4 +598,13 @@ class ExportEngine(
         }
         return uri
     }
+}
+
+/**
+ * Puts the calling export thread above ordinary threads. With another app in front, Android shares the processor
+ * mostly among the threads of the visible app; an export thread at normal priority gets very little of it and crawls.
+ * Called at the start of every thread the export works on.
+ */
+internal fun boostExportThread(level: Int = android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) {
+    runCatching { android.os.Process.setThreadPriority(level) }
 }

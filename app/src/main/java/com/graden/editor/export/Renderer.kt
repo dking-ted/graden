@@ -159,7 +159,7 @@ fun lanePictures(p: ExportProject, t: Track, us: Long): Pair<Int?, List<Pic>> {
 
 /** Frame-available signals from every decoder's SurfaceTexture arrive on this thread. */
 private object FrameSignals {
-    val thread = HandlerThread("export-frames").apply { start() }
+    val thread = HandlerThread("export-frames", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
     val handler = Handler(thread.looper)
 }
 
@@ -246,7 +246,7 @@ class VideoSource(context: Context, path: String, private val asset: MediaAsset,
             openDecoder(f)
         }
         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        feeder = Thread({ feed() }, "export-decoder").apply { priority = Thread.NORM_PRIORITY + 1; start() }
+        feeder = Thread({ boostExportThread(); feed() }, "export-decoder").apply { priority = Thread.NORM_PRIORITY + 1; start() }
     }
 
     /** The phone's preferred decoder; a software one if the hardware has none free. */
@@ -485,7 +485,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
         return out
     }
 
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { r -> Thread(r, "export-decode").apply { priority = Thread.NORM_PRIORITY + 1 } }
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { r -> Thread({ boostExportThread(android.os.Process.THREAD_PRIORITY_DISPLAY); r.run() }, "export-decode").apply { priority = Thread.NORM_PRIORITY + 1 } }
     private val images = HashMap<Int, IntArray>() // assetId -> (tex, w, h)
     /** Per clip: a mip-mapped copy of its current frame (tex, fbo, w, h). */
     private val copies = HashMap<Long, IntArray>()
