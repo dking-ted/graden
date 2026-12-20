@@ -390,6 +390,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         jobAssetId = id
         jobKind = kind
         jobPercent = percent
+        // While clips are being prepared the app keeps running in the background, with a notification; when the
+        // last one is done (or the work is cancelled) that stops.
+        if (id != -1) {
+            ProxyJob.name = assets[id]?.name ?: ""
+            ProxyJob.percent = percent
+            ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
+            ProxyService.start(app)
+        } else ProxyService.stop(app)
         // When the last proxy is done, the parked players and the full-quality still come back.
         if (wasBusy && id == -1) syncLayers(true)
     }, { id, kind, attempt, why ->

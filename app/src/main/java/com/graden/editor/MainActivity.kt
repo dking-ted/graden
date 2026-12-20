@@ -35,6 +35,14 @@ class MainActivity : ComponentActivity() {
             .maxByOrNull { it.refreshRate }
             ?.let { best -> window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId } }
         GradeGl.probeHdr(this)
+        // Import and export go on in the background and show their progress in a notification: ask once to allow it.
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val prefs = getSharedPreferences("graden_ui", MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_notifications", false)) {
+                prefs.edit().putBoolean("asked_notifications", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+            }
+        }
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) watchdog()
         setContent {
             // Graden's own units, independent of the device's display-size and font-size settings: sized from the panel's
