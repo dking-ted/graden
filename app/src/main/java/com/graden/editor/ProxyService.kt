@@ -18,6 +18,8 @@ import android.os.SystemClock
 /** What the import service shows: set by the editor as clips are prepared, read by [ProxyService]. */
 object ProxyJob {
     @Volatile var name: String = ""
+    /** The notification's heading: what the work is. */
+    @Volatile var title: String = "Getting your clips ready"
     @Volatile var percent: Int = 0
     /** When the editor last reported a job, so a service whose editor is gone does not run for ever. */
     @Volatile var beat: Long = 0L
@@ -65,7 +67,7 @@ class ProxyService : Service() {
         }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.stat_graden)
-            .setContentTitle("Getting your clips ready")
+            .setContentTitle(ProxyJob.title)
             .setContentText(if (ProxyJob.name.isEmpty()) "Working" else "${ProxyJob.name} · $pct%")
             .setProgress(100, pct.coerceIn(0, 100), false)
             .setOngoing(true)
