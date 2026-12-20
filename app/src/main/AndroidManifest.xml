@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Only to download the caption models from their official sources, when asked to. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
@@ -42,6 +43,11 @@
             android:name=".ShaderImageService"
             android:exported="false"
             android:process=":shaders2" />
+        <!-- Keeps the app running while imported clips are prepared, so importing goes on in the background. -->
+        <service
+            android:name=".ProxyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
         <service
             android:name=".export.ExportService"
             android:exported="false"
