@@ -1840,6 +1840,73 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- voice-over --------------------------------------------------------------------------------------------------
+
+    /** A voice-over is being recorded. */
+    var voiceRecording by mutableStateOf(false)
+        private set
+
+    /** How long it has been recording, in ms. */
+    var voiceElapsedMs by mutableStateOf(0L)
+        private set
+
+    private var voice: VoiceRecorder? = null
+    private var voiceStartUs = 0L
+    private var voiceStartedAt = 0L
+
+    /**
+     * Records the microphone while the timeline plays from the playhead, so the person can speak to the picture; the
+     * recording lands on a lane of its own at the place it began (see [stopVoice]). The permission is asked for by the
+     * screen before this is called.
+     */
+    fun startVoice() {
+        if (voiceRecording) return
+        pause()
+        val r = VoiceRecorder(getApplication())
+        if (!r.start()) { say("Couldn't open the microphone"); return }
+        voice = r
+        voiceStartUs = playheadUs
+        voiceStartedAt = android.os.SystemClock.elapsedRealtime()
+        voiceElapsedMs = 0L
+        voiceRecording = true
+        hapticTick++
+        if (playheadUs < totalUs) togglePlay()
+        viewModelScope.launch {
+            while (voiceRecording) {
+                voiceElapsedMs = android.os.SystemClock.elapsedRealtime() - voiceStartedAt
+                kotlinx.coroutines.delay(200)
+            }
+        }
+    }
+
+    /** Stops the recording and puts it on a new audio lane where it began. One undo step takes it away again. */
+    fun stopVoice() {
+        if (!voiceRecording) return
+        voiceRecording = false
+        if (isPlaying) pause()
+        val f = voice?.stop()
+        voice = null
+        val at = voiceStartUs
+        if (f == null) { say("Too short, nothing was recorded"); return }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val uri = android.net.Uri.fromFile(f)
+            val probed = withContext(Dispatchers.IO) { MediaProbe.probe(app, uri) }
+            if (probed == null || probed.durationUs <= 0L) { say("Couldn't read the recording"); return@launch }
+            val (bytes, date) = withContext(Dispatchers.IO) { MediaProbe.fileInfo(app, uri) }
+            val n = assets.values.count { it.name.startsWith("Voice over") } + 1
+            val a = probed.copy(id = (assets.keys.maxOrNull() ?: 0) + 1, name = "Voice over $n", bytes = bytes, dateMs = date.takeIf { it > 0 } ?: System.currentTimeMillis())
+            assets = assets + (a.id to a)
+            waves.request(a)
+            val clip = Clip(nextClipId++, a.id, 0L, a.durationUs)
+            commit(insert(tracks, clip, NEW_AUDIO, false, at))
+            selectedClipId = clip.id
+            confirmTick++
+            save()
+            say("Voice over added")
+        }
+    }
+
     // ---- markers -----------------------------------------------------------------------------------------------------
 
     /** Flags on the timeline (µs), set by a double tap on the playhead's time, also while playing; the magnet catches them. */
@@ -5521,6 +5588,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        voice?.cancel()
         layers.values.forEach { it.release() }
         still.release()
         scrub.release()
