@@ -3195,8 +3195,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     val actionBar: Boolean get() = actionClipId != null && actionClipId == selectedClipId
 
+    /** Clips picked so far while a group is being made; null when no group is being made. */
+    var groupPick by mutableStateOf<Set<Long>?>(null)
+        private set
+
+    fun startGroupPick() { groupPick = setOfNotNull(selectedClipId) }
+
+    fun cancelGroupPick() { groupPick = null }
+
+    /** Puts the picked clips (two or more) into one new group. */
+    fun finishGroupPick() {
+        val ids = groupPick ?: return
+        groupPick = null
+        if (ids.size < 2) return
+        val g = (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1L
+        commit(tracks.map { t -> if (t.clips.none { it.id in ids }) t else t.copy(clips = t.clips.map { if (it.id in ids) it.copy(group = g) else it }) })
+        saveSoon()
+    }
+
+    /** Takes the selected clip's whole group apart. */
+    fun ungroupSelected() {
+        val g = selectedClipId?.let(::locate)?.clip?.group ?: return
+        if (g == 0L) return
+        commit(tracks.map { t -> t.copy(clips = t.clips.map { if (it.group == g) it.copy(group = 0L) else it }) })
+        saveSoon()
+    }
+
     /** First tap selects (white frame); a second tap on it brings up its action bar (accent frame); a third lets go. */
     fun tapClip(clipId: Long?) {
+        groupPick?.let { p ->
+            if (clipId != null) groupPick = if (clipId in p) p - clipId else p + clipId
+            return
+        }
         if (clipId != null && clipId == selectedClipId) {
             if (actionClipId == clipId) { selectedClipId = null; actionClipId = null } else actionClipId = clipId
         } else {
@@ -4411,6 +4441,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** The analysis size: the long edge the picture is measured at. Bigger is finer and slower. */
     var cinemaEdge by mutableStateOf(1280)
+    /** How many frames a second are analysed (12, 20 or 60); the frames between follow the nearest one. */
+    var cinemaFps by mutableStateOf(12)
     var cinemaView by mutableStateOf(0)
     /** What the AI runs on here: the NPU when this phone supports it, else the CPU; corrected by what really ran. */
     var cinemaEngine by mutableStateOf(if (CinemaModels.hexagon != null) "NPU" else "CPU")
@@ -4508,6 +4540,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         cinemaError = null; cinemaProgress = 0f
         val app = getApplication<Application>()
         val edge = cinemaEdge
+        val fps = cinemaFps
         viewModelScope.launch(Dispatchers.Default) {
             val failure = runCatching {
                 if (!CinemaModels.installed(app)) {
@@ -4515,7 +4548,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     CinemaModels.install(app, { p -> cinemaUi { cinemaProgress = p } }, { stop.get() }).getOrThrow()
                 }
                 cinemaUi { cinemaInstalled = true; cinemaBusy = "Analysing"; cinemaProgress = 0f }
-                val s = com.graden.editor.cinema.Settings().also { it.analysisEdge = edge }
+                val s = com.graden.editor.cinema.Settings().also { it.analysisEdge = edge; it.analysisFps = fps }
                 com.graden.editor.cinema.AiEngine.onNpu = false
                 com.graden.editor.cinema.ClipAnalyzer.run(app, android.net.Uri.parse(a.uri), s, stop) { p, m ->
                     cinemaUi { cinemaProgress = p / 100f; cinemaBusy = m; cinemaEngine = if (com.graden.editor.cinema.AiEngine.onNpu) "NPU" else "CPU" }
