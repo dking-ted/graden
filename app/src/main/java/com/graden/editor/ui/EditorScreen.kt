@@ -574,6 +574,7 @@ fun EditorScreen(vm: EditorViewModel) {
         Panel { FullPage(vm.exportOpen) { ExportScreen(vm) } }
         Panel { CaptionSheet(vm) }
         CaptionEditDialog(vm)
+        CleanSpeechDialog(vm)
         Panel { Box(Modifier.fillMaxSize()) {
             ProjectSheet(settingsOpen, vm.meta, onClose = { settingsOpen = false }, onDone = {
                 settingsOpen = false
@@ -2222,6 +2223,8 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
     }
     if (sound) Tool(Lucide.AudioLines, "Sound", tinted = true) { vm.openSound() }
     if (sound) Tool(Lucide.Captions, "Captions", tinted = true) { vm.pause(); vm.openCaptions(vm.selectedClipId) }
+    // The silences between sentences and the filler words cut out, the gaps closed.
+    if (sound) Tool(Lucide.Scissors, "Clean up", width = 62.dp, tinted = true) { vm.openClean() }
     // A video's sound copied out onto its own lane; the video keeps its sound until muted on its Sound page.
     if (kind == Selection.VIDEO) Tool(Lucide.Volume, "Extract") { vm.extractSound() }
     // The same, and the video is muted: the sound lives on its own lane from now on.
