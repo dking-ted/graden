@@ -610,9 +610,9 @@ class Compositor(private val context: Context, private val project: ExportProjec
         packProg = link(COPY_VERTEX, PACK_FRAGMENT)
         fillProg = link(COPY_VERTEX, "precision highp float;\nuniform vec4 uColor;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
             "\nvoid main() { gl_FragColor = vec4(clamp(xform(uColor.rgb, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0), 1.0); }\n")
-        val capFrag = "precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uSrc;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
+        val capFrag = "precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uSrc;\nuniform float uFade;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
             "\nvoid main() { vec4 t = texture2D(uSrc, vec2(vUv.x, 1.0 - vUv.y)); if (t.a <= 0.0) { gl_FragColor = vec4(0.0); return; }" +
-            " vec3 c = clamp(xform(t.rgb / t.a, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0); gl_FragColor = vec4(c * t.a, t.a); }\n"
+            " vec3 c = clamp(xform(t.rgb / t.a, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0); gl_FragColor = vec4(c * t.a, t.a) * uFade; }\n"
         captionProg = link(COPY_VERTEX, capFrag)
         caption3Prog = link(CAP3_VERTEX, capFrag)
         return true
@@ -864,6 +864,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
         // A 3D text turns on its own middle: its whole-canvas picture is placed with perspective.
         var prog = captionProg
         var m3: FloatArray? = null
+        var fade3 = 1f
         val p3 = clip.p3
         if (p3 != null) {
             val pc = com.graden.editor.CaptionRender.centre(cap, area)
@@ -875,6 +876,8 @@ class Compositor(private val context: Context, private val project: ExportProjec
                 var seen = true
                 for (i in 0..3) if (!fr.point(src[i * 2] - pc.x, src[i * 2 + 1] - pc.y, dst, i * 2)) seen = false
                 if (!seen) return
+                fade3 = fr.fade()
+                if (fade3 <= 0.003f) return
                 m3 = com.graden.editor.Scene3D.homography(src, dst) ?: return
                 prog = caption3Prog
             }
@@ -885,6 +888,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
             GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(prog, "uM"), 1, false, m3, 0)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uCanvas"), cw.toFloat(), ch.toFloat())
         }
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uFade"), fade3)
         com.graden.editor.ColorPipe.set(prog, project.fillPipe ?: noPipe)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tt.tex)
@@ -1032,6 +1036,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
             cx + tx - (cr * sx * cx - sr * sy * cy), cy + ty - (sr * sx * cx + cr * sy * cy), 1f,
         )
         val p3 = p.clip.p3
+        var fade3 = 1f
         val m = if (p3 == null) flat else {
             // A 3D layer: the picture's rectangle placed by the layer and the camera, drawn with perspective.
             val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx, ty, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat())
@@ -1040,6 +1045,8 @@ class Compositor(private val context: Context, private val project: ExportProjec
             var seen = true
             for (i in 0..3) if (!fr.point((quadSrc[i * 2] - cx) * sx, (quadSrc[i * 2 + 1] - cy) * sy, quadDst, i * 2)) seen = false
             if (!seen) return
+            fade3 = fr.fade()
+            if (fade3 <= 0.003f) return
             com.graden.editor.Scene3D.homography(quadSrc, quadDst) ?: return
         }
         GLES20.glViewport(canvas[0], outH - canvas[1] - canvas[3], canvas[2], canvas[3])
@@ -1059,7 +1066,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
             else GLES20.glUniform4f(u("uClip"), -1e6f, -1e6f, 1e6f, 1e6f)
             GLES20.glUniform3f(u("uCircle"), 0f, 0f, -1f)
         }
-        GLES20.glUniform1f(u("uAlpha"), alpha)
+        GLES20.glUniform1f(u("uAlpha"), alpha * fade3)
         val g = p.clip.grade
         GLES20.glUniform1f(u("uOn"), if (g.isIdentity) 0f else 1f)
         com.graden.editor.ColorPipe.set(gradeProg, project.pipes[p.clip.id] ?: noPipe)
