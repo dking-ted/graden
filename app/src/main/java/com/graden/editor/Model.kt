@@ -113,6 +113,8 @@ data class Clip(
     val blend: Int = Blend.NORMAL,
     /** Beats marked in its sound, by source time in order, so they stay on the music through any trim, move or speed. */
     val beats: List<Long> = emptyList(),
+    /** Clips with the same group number (not 0) move, duplicate and delete together; 0: in no group. */
+    val group: Long = 0L,
     /** Where it sits in the 3D scene (see [Scene3D]); null: flat, not moved by the camera. */
     val p3: P3? = null,
 ) {
