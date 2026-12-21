@@ -393,11 +393,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // While clips are being prepared the app keeps running in the background, with a notification; when the
         // last one is done (or the work is cancelled) that stops.
         if (id != -1) {
+            ProxyJob.title = if (cinemaServiceOn) "Cinema analysis" else "Getting your clips ready"
             ProxyJob.name = assets[id]?.name ?: ""
             ProxyJob.percent = percent
             ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
             ProxyService.start(app)
-        } else ProxyService.stop(app)
+        } else if (!cinemaServiceOn) ProxyService.stop(app)
         // When the last proxy is done, the parked players and the full-quality still come back.
         if (wasBusy && id == -1) syncLayers(true)
     }, { id, kind, attempt, why ->
@@ -1907,134 +1908,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- clean up speech -----------------------------------------------------------------------------------------------
-
-    /** The Clean up sheet is open. */
-    var cleanOpen by mutableStateOf(false)
-        private set
-    var cleanBusy by mutableStateOf(false)
-        private set
-    var cleanProgress by mutableStateOf(0f)
-        private set
-    /** What the sheet says: why nothing was done, or what was. */
-    var cleanMessage by mutableStateOf<String?>(null)
-        private set
-    @Volatile private var cleanCancel = false
-
-    fun openClean() {
-        val l = selectedClipId?.let(::locate) ?: return
-        val a = assets[l.clip.assetId] ?: return
-        if (l.clip.isCaption || !(a.hasAudio || a.isAudio)) return
-        pause()
-        cleanMessage = null
-        cleanProgress = 0f
-        cleanOpen = true
-    }
-
-    fun closeClean() {
-        if (cleanBusy) { cleanCancel = true; SpeechCleaner.cancel() }
-        cleanBusy = false
-        cleanOpen = false
-    }
-
-    /**
-     * Cuts the silences between sentences and/or the filler words out of the selected clip and closes the gaps (see
-     * [SpeechCleaner]). The clip becomes several pieces, joined by 8 ms fades so the cuts do not click; one undo step
-     * puts it back whole.
-     */
-    fun cleanSpeech(silence: Boolean, minGapMs: Int, fillers: Boolean) {
-        if (cleanBusy) return
-        val l = selectedClipId?.let(::locate) ?: return
-        val c = l.clip
-        val a = assets[c.assetId] ?: return
-        if (l.trackId in lockedTracks) { cleanMessage = "This lane is locked"; return }
-        if (c.speed != 1f || c.ramp.isNotEmpty()) { cleanMessage = "Not for a clip with a speed change yet"; return }
-        if (!silence && !fillers) { cleanMessage = "Choose what to remove"; return }
-        val id = c.id
-        val uri = a.uri
-        val from = c.inUs
-        val to = c.outUs
-        val start = c.startUs
-        cleanBusy = true
-        cleanProgress = 0f
-        cleanMessage = null
-        cleanCancel = false
-        viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching { SpeechCleaner.plan(getApplication<Application>(), uri, from, to, silence, minGapMs * 1000L, fillers, { cleanProgress = it }) }
-            }
-            cleanBusy = false
-            if (cleanCancel) return@launch
-            val err = r.exceptionOrNull()
-            if (err != null) { cleanMessage = err.message ?: "Couldn't listen to this clip"; return@launch }
-            val plan = r.getOrNull() ?: return@launch
-            val cur = locate(id)?.clip
-            if (cur == null || cur.inUs != from || cur.outUs != to || cur.startUs != start) { cleanMessage = "The clip changed meanwhile, try again"; return@launch }
-            if (plan.cuts.isEmpty()) {
-                cleanMessage = if (fillers && !silence) "No filler words found (Whisper may have left them out)" else "Nothing to remove"
-                return@launch
-            }
-            val removed = applyCuts(id, plan.cuts)
-            if (removed <= 0L) { cleanMessage = "Nothing to remove"; return@launch }
-            cleanOpen = false
-            val parts = ArrayList<String>()
-            if (plan.silenceUs > 0L) parts += "silences"
-            if (plan.fillers > 0) parts += "${plan.fillers} filler word${if (plan.fillers == 1) "" else "s"}"
-            say("Removed %.1f s: %s".format(removed / 1_000_000f, parts.joinToString(" and ").ifEmpty { "cuts" }))
-        }
-    }
-
-    /** [clipId] cut at [cuts] (pairs in its source time, in order and apart) with what is left closed up; returns µs removed. */
-    private fun applyCuts(clipId: Long, cuts: List<LongArray>): Long {
-        val l = locate(clipId) ?: return 0L
-        val c = l.clip
-        val keeps = ArrayList<LongArray>()
-        var at = c.inUs
-        for (cut in cuts) {
-            if (cut[0] > at) keeps += longArrayOf(at, cut[0])
-            at = maxOf(at, cut[1])
-        }
-        if (at < c.outUs) keeps += longArrayOf(at, c.outUs)
-        if (keeps.isEmpty()) return 0L
-        val removed = (c.outUs - c.inUs) - keeps.sumOf { it[1] - it[0] }
-        if (removed <= 0L) return 0L
-        val join = 8_000L
-        val pieces = ArrayList<Clip>()
-        var place = c.startUs
-        for ((i, k) in keeps.withIndex()) {
-            val first = i == 0
-            val last = i == keeps.lastIndex
-            pieces += c.copy(
-                id = if (first) c.id else nextClipId++, inUs = k[0], outUs = k[1], startUs = place,
-                transition = if (first) c.transition else null,
-                animIn = if (first) c.animIn else null,
-                animOut = if (last) c.animOut else null,
-                snd = c.snd.copy(fadeInUs = if (first) c.snd.fadeInUs else join, fadeOutUs = if (last) c.snd.fadeOutUs else join),
-                beats = c.beats.filter { it >= k[0] && it < k[1] },
-            )
-            place += k[1] - k[0]
-        }
-        val ids = pieces.map { it.id }.toSet()
-        var ts = tracks.map { t ->
-            if (t.id != l.trackId) t
-            else t.copy(clips = t.clips.flatMap { x -> if (x.id == c.id) pieces else listOf(x) })
-        }
-        if (l.trackId == V0) {
-            // V0 closes up by itself; what is on the other lanes after each cut moves with it, last cut first.
-            for (cut in cuts.asReversed()) ts = ripple(ts, c.startUs + (cut[1] - c.inUs), -(cut[1] - cut[0]))
-        } else {
-            // On any other lane only what follows on that lane moves.
-            ts = ts.map { t ->
-                if (t.id != l.trackId) t
-                else t.copy(clips = t.clips.map { x -> if (x.id !in ids && x.startUs >= c.endUs) x.copy(startUs = x.startUs - removed) else x })
-            }
-        }
-        commit(ts)
-        selectedClipId = c.id
-        hapticTick++
-        return removed
-    }
-
     // ---- markers -----------------------------------------------------------------------------------------------------
 
     /** Flags on the timeline (µs), set by a double tap on the playhead's time, also while playing; the magnet catches them. */
@@ -3195,38 +3068,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     val actionBar: Boolean get() = actionClipId != null && actionClipId == selectedClipId
 
-    /** Clips picked so far while a group is being made; null when no group is being made. */
-    var groupPick by mutableStateOf<Set<Long>?>(null)
-        private set
-
-    fun startGroupPick() { groupPick = setOfNotNull(selectedClipId) }
-
-    fun cancelGroupPick() { groupPick = null }
-
-    /** Puts the picked clips (two or more) into one new group. */
-    fun finishGroupPick() {
-        val ids = groupPick ?: return
-        groupPick = null
-        if (ids.size < 2) return
-        val g = (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1L
-        commit(tracks.map { t -> if (t.clips.none { it.id in ids }) t else t.copy(clips = t.clips.map { if (it.id in ids) it.copy(group = g) else it }) })
-        saveSoon()
-    }
-
-    /** Takes the selected clip's whole group apart. */
-    fun ungroupSelected() {
-        val g = selectedClipId?.let(::locate)?.clip?.group ?: return
-        if (g == 0L) return
-        commit(tracks.map { t -> t.copy(clips = t.clips.map { if (it.group == g) it.copy(group = 0L) else it }) })
-        saveSoon()
-    }
-
     /** First tap selects (white frame); a second tap on it brings up its action bar (accent frame); a third lets go. */
     fun tapClip(clipId: Long?) {
-        groupPick?.let { p ->
-            if (clipId != null) groupPick = if (clipId in p) p - clipId else p + clipId
-            return
-        }
         if (clipId != null && clipId == selectedClipId) {
             if (actionClipId == clipId) { selectedClipId = null; actionClipId = null } else actionClipId = clipId
         } else {
@@ -3692,6 +3535,63 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Opacity: the keyframe's at the playhead when the clip has keyframes, else the whole clip's. */
     fun setOpacity(v: Float, live: Boolean) = editMotion(live) { c ->
         if (c.keys.isEmpty()) c.copy(opacity = v.coerceIn(0f, 1f)) else c.withKeyAt(playheadUs - c.startUs) { it.copy(opacity = v.coerceIn(0f, 1f)) }
+    }
+
+    // ---- 3D camera ------------------------------------------------------------------------------------------------
+
+    /** True while the 3D panel is open. */
+    var cam3Open by mutableStateOf(false)
+        private set
+    private var camBefore: Camera3? = null
+
+    fun openCam3() {
+        canvasEditEnd()
+        pause()
+        camBefore = meta.cam
+        cam3Open = true
+    }
+
+    /** Shuts the panel: [keep] makes the layer changes one undo step; else they and the camera go back as they were. */
+    fun closeCam3(keep: Boolean) {
+        if (keep) canvasEditEnd() else {
+            canvasBefore?.let { b -> canvasBefore = null; apply(b) }
+            camBefore?.let { meta = meta.copy(cam = it) }
+        }
+        camBefore = null
+        cam3Open = false
+        saveSoon()
+    }
+
+    /** The clip the panel works on: the selected picture or text. */
+    fun cam3Clip(): Clip? = selectedClipId?.let(::locate)?.clip?.takeIf { it.isCaption || assets[it.assetId]?.isAudio == false }
+
+    /** Makes the selected clip a 3D layer ([p] set) or flat again (null), shown at once. */
+    fun setP3(p: P3?) {
+        val c = cam3Clip() ?: return
+        if (locate(c.id)?.trackId in lockedTracks) return
+        val ts = withClip(c.id) { listOf(it.copy(p3 = p)) }
+        if (canvasBefore == null) canvasBefore = tracks
+        tracks = ts
+    }
+
+    /** Changes the camera at the playhead: its keyframe there is made, or changed. */
+    fun camSet(f: (CamKey) -> CamKey) {
+        val k = f(meta.cam.at(playheadUs)).copy(us = playheadUs)
+        meta = meta.copy(cam = meta.cam.withKey(k))
+        saveSoon()
+    }
+
+    fun camDeleteKey() { meta = meta.copy(cam = meta.cam.without(playheadUs)); saveSoon() }
+
+    fun camClear() { meta = meta.copy(cam = Camera3()); saveSoon() }
+
+    /** Puts a ready-made camera move over the selected clip, or over the whole timeline when none is selected. */
+    fun camPreset(name: String) {
+        val c = cam3Clip()
+        val from = c?.startUs ?: 0L
+        val to = c?.endUs ?: (tracks.maxOfOrNull { it.endUs } ?: 0L)
+        meta = meta.copy(cam = Camera3.preset(name, from, to))
+        saveSoon()
     }
 
     // ---- blend ----------------------------------------------------------------------------------------------------
@@ -4440,9 +4340,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var cinemaInstalled by mutableStateOf(false)
         private set
     /** The analysis size: the long edge the picture is measured at. Bigger is finer and slower. */
-    var cinemaEdge by mutableStateOf(1280)
-    /** How many frames a second are analysed (12, 20 or 60); the frames between follow the nearest one. */
+    var cinemaEdge by mutableStateOf(960)
+    /** Analysed frames per second at most: lower is faster. */
     var cinemaFps by mutableStateOf(12)
+    private var cinemaServiceOn = false
     var cinemaView by mutableStateOf(0)
     /** What the AI runs on here: the NPU when this phone supports it, else the CPU; corrected by what really ran. */
     var cinemaEngine by mutableStateOf(if (CinemaModels.hexagon != null) "NPU" else "CPU")
@@ -4541,20 +4442,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val edge = cinemaEdge
         val fps = cinemaFps
+        // Analysis goes on with the screen off or another app in front: a service with a notification holds the process.
+        cinemaServiceOn = true
+        ProxyJob.title = "Cinema analysis"; ProxyJob.name = a.name; ProxyJob.percent = 0
+        ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
+        ProxyService.start(app)
         viewModelScope.launch(Dispatchers.Default) {
             val failure = runCatching {
                 if (!CinemaModels.installed(app)) {
                     cinemaUi { cinemaBusy = "Setting up Cinema (${CinemaModels.downloadMb} MB, once)" }
-                    CinemaModels.install(app, { p -> cinemaUi { cinemaProgress = p } }, { stop.get() }).getOrThrow()
+                    CinemaModels.install(app, { p -> ProxyJob.beat = android.os.SystemClock.elapsedRealtime(); cinemaUi { cinemaProgress = p } }, { stop.get() }).getOrThrow()
                 }
                 cinemaUi { cinemaInstalled = true; cinemaBusy = "Analysing"; cinemaProgress = 0f }
                 val s = com.graden.editor.cinema.Settings().also { it.analysisEdge = edge; it.analysisFps = fps }
                 com.graden.editor.cinema.AiEngine.onNpu = false
                 com.graden.editor.cinema.ClipAnalyzer.run(app, android.net.Uri.parse(a.uri), s, stop) { p, m ->
+                    ProxyJob.percent = p; ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
                     cinemaUi { cinemaProgress = p / 100f; cinemaBusy = m; cinemaEngine = if (com.graden.editor.cinema.AiEngine.onNpu) "NPU" else "CPU" }
                 }
             }.exceptionOrNull()
             withContext(Dispatchers.Main) {
+                cinemaServiceOn = false
+                if (jobAssetId == -1) ProxyService.stop(app)
                 cinemaProgress = null
                 if (failure != null) { if (!stop.get()) cinemaError = failure.message ?: "Couldn't analyse this clip"; android.util.Log.w("Cinema", "analysis", failure) }
                 else locate(l.clip.id)?.clip?.let { c ->

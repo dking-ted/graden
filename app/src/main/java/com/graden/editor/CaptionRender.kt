@@ -102,6 +102,12 @@ object CaptionRender {
         return Laid(fill, edge, size, cx, cy, bw.toFloat(), bh)
     }
 
+    /** The middle of [cap] on [area] (before any animation moves it): what a 3D turn pivots on. */
+    fun centre(cap: Caption, area: RectF): android.graphics.PointF? {
+        val d = lay(cap, area, 1f) ?: return null
+        return android.graphics.PointF(d.cx, d.cy)
+    }
+
     /** Where [cap] is drawn on [area] (not turned), with room for its box and decoration: for touching it. */
     fun bounds(cap: Caption, area: RectF): RectF? {
         val d = lay(cap, area, 1f) ?: return null

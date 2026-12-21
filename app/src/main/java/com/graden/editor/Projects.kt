@@ -41,6 +41,8 @@ data class ProjectMeta(
     val loudness: Float? = -14f,
     /** The timecode the timeline starts at, in seconds (3600 = 01:00:00:00). */
     val startTcSec: Int = 0,
+    /** The 3D camera: keyframes over the timeline (see [Scene3D]). */
+    val cam: Camera3 = Camera3(),
 ) {
     val aspect: Float get() = aspectW.toFloat() / aspectH
     val width: Int get() = if (customW > 0) customW else if (aspectW >= aspectH) even(shortSide * aspectW / aspectH) else shortSide
@@ -56,6 +58,7 @@ data class ProjectMeta(
         .put("workingSpace", workingSpace).put("masterNits", masterNits).put("toneMap", toneMap).put("gamutMap", gamutMap)
         .put("customW", customW).put("customH", customH).put("scaling", scaling).put("bitDepth", bitDepth)
         .put("sampleRate", sampleRate).put("loudness", loudness?.toDouble() ?: JSONObject.NULL).put("startTcSec", startTcSec)
+        .apply { if (!cam.isEmpty) put("cam", cam.toJson()) }
 
     companion object {
         private fun even(v: Int) = v / 2 * 2
@@ -69,6 +72,7 @@ data class ProjectMeta(
                 o.optString("toneMap", "DaVinci"), o.optString("gamutMap", "Saturation Compression"),
                 o.optInt("customW", 0), o.optInt("customH", 0), o.optString("scaling", "Fit").let { if (it == "Stretch") "Fit" else it }, o.optInt("bitDepth", 8),
                 o.optInt("sampleRate", 48_000), if (o.isNull("loudness")) null else o.optDouble("loudness", -14.0).toFloat(), o.optInt("startTcSec", 0),
+                Camera3.fromJson(o.optJSONArray("cam")),
             )
 
         /** Names used before the colour space list was extended. */
