@@ -574,7 +574,6 @@ fun EditorScreen(vm: EditorViewModel) {
         Panel { FullPage(vm.exportOpen) { ExportScreen(vm) } }
         Panel { CaptionSheet(vm) }
         CaptionEditDialog(vm)
-        CleanSpeechDialog(vm)
         Panel { Box(Modifier.fillMaxSize()) {
             ProjectSheet(settingsOpen, vm.meta, onClose = { settingsOpen = false }, onDone = {
                 settingsOpen = false
@@ -1316,6 +1315,7 @@ private fun WipeLine(vm: EditorViewModel) {
 /** Lane [t]'s text at the playhead, with its animation, drawn as the export draws it. */
 @Composable
 private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
+    val holder = remember { arrayOfNulls<android.graphics.Bitmap>(1) }
     val hidden by remember(t.id) { derivedStateOf { t.id in vm.hiddenTracks } }
     if (hidden) return
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -1327,7 +1327,29 @@ private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
         val area = com.graden.editor.CaptionRender.videoRect(vm.tracks, vm.assets, vm.hiddenTracks, us, size.width, size.height, vm.meta.scaling == "Fill")
         // An animation being tried out in the text panel plays here, at its own time.
         val demo = vm.textDemo?.takeIf { it.first == clip.id }?.second
-        drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
+        val p3 = clip.p3
+        if (p3 == null) {
+            drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
+        } else {
+            // A 3D text: drawn flat into a picture, then laid on a fine grid whose points are placed by the camera.
+            val bw = size.width.toInt().coerceAtLeast(1)
+            val bh = size.height.toInt().coerceAtLeast(1)
+            val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
+                ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
+            bmp.eraseColor(0)
+            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, demo ?: (us - clip.startUs), clip.durationUs)
+            val pc = com.graden.editor.CaptionRender.centre(cap, area)
+            if (pc != null) {
+                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f, pc.y - size.height / 2f, p3.depth, p3.rx, p3.ry, 0f)
+                val n = 12
+                val verts = FloatArray((n + 1) * (n + 1) * 2)
+                var seen = true
+                for (j in 0..n) for (i in 0..n) {
+                    if (!fr.point(bw * i / n.toFloat() - pc.x, bh * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
+                }
+                if (seen) drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, null) }
+            }
+        }
     }
 }
 
@@ -1419,6 +1441,24 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                             if (look.clipped) {
                                 clip = true
                                 shape = LookShape(look)
+                            }
+                        }
+                        // A 3D layer is placed by the camera as well as a flat player can show it: its middle, size and turn
+                        // (the export is exact, with perspective across the picture).
+                        val p3 = shownClip?.p3
+                        if (p3 != null && look == null) {
+                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), tf.x * size.width, tf.y * size.height, p3.depth, p3.rx, p3.ry, tf.rot)
+                            val po = fr.pose()
+                            if (po == null) alpha = 0.004f
+                            else {
+                                scaleX = s * po.k * mx
+                                scaleY = s * po.k * my
+                                translationX = po.sx - size.width / 2f
+                                translationY = po.sy - size.height / 2f
+                                rotationX = po.rx * com.graden.editor.Scene3D.ANDROID_RX
+                                rotationY = po.ry * com.graden.editor.Scene3D.ANDROID_RY
+                                rotationZ = po.rz
+                                cameraDistance = po.zc.coerceAtLeast(64f)
                             }
                         }
                     },
@@ -2153,6 +2193,7 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         Tool(Lucide.Split, "Split", enabled = canSplit) { vm.split() }
         Tool(Lucide.Trash, "Delete", color = Palette.Danger) { vm.deleteSelected() }
         Tool(Lucide.Copy, "Duplicate") { vm.duplicateSelected() }
+        Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         return
     }
     // Trim opens the trim page; a picture has no length of its own to trim: its edges are brought into reach instead.
@@ -2172,6 +2213,7 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         if (vm.copiedGrade != null) Tool(Lucide.Palette, vm.copiedParts?.let { "Paste ${it.size}" } ?: "Paste grade", width = 64.dp) { vm.pasteGrade() }
         Tool(Lucide.Crop, "Crop") { vm.openCrop() }
         Tool(Lucide.Blend, "Blend", tinted = true) { vm.openBlend() }
+        Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         if (video) Tool(Lucide.Stabilize, "Stabilize", tinted = true) { vm.openStab() }
         // The exact frame under the playhead, held for 1.5 s right after this clip on its layer.
         if (video) Tool(Lucide.Pause, if (vm.stillBusy) "Freezing…" else "Freeze", enabled = !vm.stillBusy) { vm.freezeFrame() }
@@ -2180,8 +2222,6 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
     }
     if (sound) Tool(Lucide.AudioLines, "Sound", tinted = true) { vm.openSound() }
     if (sound) Tool(Lucide.Captions, "Captions", tinted = true) { vm.pause(); vm.openCaptions(vm.selectedClipId) }
-    // The silences between sentences and the filler words cut out, the gaps closed.
-    if (sound) Tool(Lucide.Scissors, "Clean up", width = 62.dp, tinted = true) { vm.openClean() }
     // A video's sound copied out onto its own lane; the video keeps its sound until muted on its Sound page.
     if (kind == Selection.VIDEO) Tool(Lucide.Volume, "Extract") { vm.extractSound() }
     // The same, and the video is muted: the sound lives on its own lane from now on.
