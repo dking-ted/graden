@@ -49,6 +49,11 @@
             android:name=".ProxyService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+        <!-- Keeps the app running while Cinema analyses a clip, so analysis goes on in the background. -->
+        <service
+            android:name=".CinemaService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
         <service
             android:name=".export.ExportService"
             android:exported="false"
