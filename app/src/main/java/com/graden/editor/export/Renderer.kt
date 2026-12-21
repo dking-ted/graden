@@ -436,6 +436,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
     private var fillProg = 0
     /** Captions: the caption picture drawn over the frame, taken from Rec.709 into the delivery space as solid colours are. */
     private var captionProg = 0
+    private var caption3Prog = 0
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)); position(0) }
 
     /** Canvas inside the output (the same unless the output's shape differs from the project's: then it is fitted). */
@@ -609,15 +610,20 @@ class Compositor(private val context: Context, private val project: ExportProjec
         packProg = link(COPY_VERTEX, PACK_FRAGMENT)
         fillProg = link(COPY_VERTEX, "precision highp float;\nuniform vec4 uColor;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
             "\nvoid main() { gl_FragColor = vec4(clamp(xform(uColor.rgb, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0), 1.0); }\n")
-        captionProg = link(COPY_VERTEX, "precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uSrc;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
+        val capFrag = "precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uSrc;\n" + com.graden.editor.ColorSpaces.GLSL + com.graden.editor.ColorPipe.GLSL +
             "\nvoid main() { vec4 t = texture2D(uSrc, vec2(vUv.x, 1.0 - vUv.y)); if (t.a <= 0.0) { gl_FragColor = vec4(0.0); return; }" +
-            " vec3 c = clamp(xform(t.rgb / t.a, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0); gl_FragColor = vec4(c * t.a, t.a); }\n")
+            " vec3 c = clamp(xform(t.rgb / t.a, uXf[2], uXf[3], uXfY[1], uFinM), 0.0, 1.0); gl_FragColor = vec4(c * t.a, t.a); }\n"
+        captionProg = link(COPY_VERTEX, capFrag)
+        caption3Prog = link(CAP3_VERTEX, capFrag)
         return true
     }
 
     /** Renders the frame at timeline time [us] into the picture buffer, then to the encoder with time [ptsNs]. */
     private val acc = LongArray(4)
     private var accN = 0
+
+    /** Some clip or text is a 3D layer: its slanted edges need the smoothing buffer. */
+    private val anyP3: Boolean by lazy { project.tracks.any { t -> t.clips.any { it.p3 != null } } }
 
     /** The last frame rendered had a stabilised picture on it. */
     var lastStabilised = false
@@ -670,7 +676,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
         lastStabilised = pics.any { (_, list) -> list.any { project.stabs.containsKey(it.clip.id) } }
         // Edges only need the 4× buffer (and its copy, about 11 ms a 4K frame on Adreno and Mali) when a picture is turned
         // by other than a quarter turn; upright pictures have straight pixel-aligned edges.
-        val smooth = pics.any { (_, list) -> list.any { p -> ((p.clip.tfAt(us - p.clip.startUs).rot + (p.look?.rot ?: 0f)) % 90f).let { abs(it) > 0.01f && abs(it) < 89.99f } } }
+        val smooth = anyP3 || pics.any { (_, list) -> list.any { p -> ((p.clip.tfAt(us - p.clip.startUs).rot + (p.look?.rot ?: 0f)) % 90f).let { abs(it) > 0.01f && abs(it) < 89.99f } } }
         drawFbo = if (smooth) msaaFbo else resolveFbo
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, drawFbo)
         GLES20.glViewport(0, 0, outW, outH)
@@ -855,13 +861,35 @@ class Compositor(private val context: Context, private val project: ExportProjec
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
             tt.key = key
         }
+        // A 3D text turns on its own middle: its whole-canvas picture is placed with perspective.
+        var prog = captionProg
+        var m3: FloatArray? = null
+        val p3 = clip.p3
+        if (p3 != null) {
+            val pc = com.graden.editor.CaptionRender.centre(cap, area)
+            if (pc != null) {
+                val fw = cw.toFloat(); val fh = ch.toFloat()
+                val fr = com.graden.editor.Scene3D.Frame3(fw, fh, project.meta.cam.at(us), pc.x - fw / 2f, pc.y - fh / 2f, p3.depth, p3.rx, p3.ry, 0f)
+                val src = floatArrayOf(0f, 0f, fw, 0f, fw, fh, 0f, fh)
+                val dst = FloatArray(8)
+                var seen = true
+                for (i in 0..3) if (!fr.point(src[i * 2] - pc.x, src[i * 2 + 1] - pc.y, dst, i * 2)) seen = false
+                if (!seen) return
+                m3 = com.graden.editor.Scene3D.homography(src, dst) ?: return
+                prog = caption3Prog
+            }
+        }
         GLES20.glViewport(canvas[0], outH - canvas[1] - ch, cw, ch)
-        GLES20.glUseProgram(captionProg)
-        com.graden.editor.ColorPipe.set(captionProg, project.fillPipe ?: noPipe)
+        GLES20.glUseProgram(prog)
+        if (m3 != null) {
+            GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(prog, "uM"), 1, false, m3, 0)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uCanvas"), cw.toFloat(), ch.toFloat())
+        }
+        com.graden.editor.ColorPipe.set(prog, project.fillPipe ?: noPipe)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tt.tex)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(captionProg, "uSrc"), 0)
-        drawQuad(captionProg)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(prog, "uSrc"), 0)
+        drawQuad(prog)
     }
 
     private fun fill(color: Int) {
@@ -998,11 +1026,22 @@ class Compositor(private val context: Context, private val project: ExportProjec
         val cy = ch / 2f
         val cr = cos(rot).toFloat()
         val sr = sin(rot).toFloat()
-        val m = floatArrayOf(
+        val flat = floatArrayOf(
             cr * sx, sr * sx, 0f,
             -sr * sy, cr * sy, 0f,
             cx + tx - (cr * sx * cx - sr * sy * cy), cy + ty - (sr * sx * cx + cr * sy * cy), 1f,
         )
+        val p3 = p.clip.p3
+        val m = if (p3 == null) flat else {
+            // A 3D layer: the picture's rectangle placed by the layer and the camera, drawn with perspective.
+            val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx, ty, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat())
+            val quadSrc = floatArrayOf(bx, by, bx + bw, by, bx + bw, by + bh, bx, by + bh)
+            val quadDst = FloatArray(8)
+            var seen = true
+            for (i in 0..3) if (!fr.point((quadSrc[i * 2] - cx) * sx, (quadSrc[i * 2 + 1] - cy) * sy, quadDst, i * 2)) seen = false
+            if (!seen) return
+            com.graden.editor.Scene3D.homography(quadSrc, quadDst) ?: return
+        }
         GLES20.glViewport(canvas[0], outH - canvas[1] - canvas[3], canvas[2], canvas[3])
         GLES20.glUseProgram(gradeProg)
         fun u(n: String) = GLES20.glGetUniformLocation(gradeProg, n)
@@ -1226,7 +1265,8 @@ void main() {
     vec2 p = mix(uBase.xy, uBase.zw, aPos);
     vLocal = p;
     vec3 q = uM * vec3(p, 1.0);
-    gl_Position = vec4(q.x / uCanvas.x * 2.0 - 1.0, 1.0 - q.y / uCanvas.y * 2.0, 0.0, 1.0);
+    // q.z is 1 for a flat picture; a 3D layer's matrix has perspective in it.
+    gl_Position = vec4((q.x / uCanvas.x * 2.0 - 1.0) * q.z, (1.0 - q.y / uCanvas.y * 2.0) * q.z, 0.0, q.z);
 }
 """
 
@@ -1273,6 +1313,19 @@ void main() {
 """
         }
 
+
+        /** A text's full-canvas picture, placed in 3D by a matrix (see [com.graden.editor.Scene3D.homography]). */
+        internal const val CAP3_VERTEX = """
+attribute vec2 aPos;
+uniform mat3 uM;
+uniform vec2 uCanvas;
+varying vec2 vUv;
+void main() {
+    vUv = aPos;
+    vec3 q = uM * vec3(aPos.x * uCanvas.x, (1.0 - aPos.y) * uCanvas.y, 1.0);
+    gl_Position = vec4((q.x / uCanvas.x * 2.0 - 1.0) * q.z, (1.0 - q.y / uCanvas.y * 2.0) * q.z, 0.0, q.z);
+}
+"""
 
         const val COPY_VERTEX = """
 attribute vec2 aPos;
