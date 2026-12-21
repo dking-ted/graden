@@ -124,6 +124,12 @@ object Scene3D {
     /** Nearest a point may be to the camera (as a fraction of the standing distance) before it is not drawn. */
     private const val NEAR = 0.05
 
+    /** A layer fades out as the camera comes up to it: whole at this distance (in standing distances)... */
+    private const val FADE_START = 0.6
+
+    /** ...and gone at this one. */
+    private const val FADE_END = 0.25
+
     /** Preview only: Android's own sense of rotationX / rotationY against this scene's (flip one here if a tilt looks reversed). */
     const val ANDROID_RX = 1f
     const val ANDROID_RY = 1f
@@ -155,7 +161,7 @@ object Scene3D {
     }
 
     /** Where a layer's middle lands, how much it is scaled there, and its turn as the camera sees it (degrees). */
-    class Pose(val sx: Float, val sy: Float, val k: Float, val zc: Float, val rx: Float, val ry: Float, val rz: Float)
+    class Pose(val sx: Float, val sy: Float, val k: Float, val zc: Float, val rx: Float, val ry: Float, val rz: Float, val fade: Float = 1f)
 
     /**
      * One layer in one camera. The layer's middle is [tx], [ty] pixels from the canvas centre, [depth] behind it, turned by
@@ -188,6 +194,14 @@ object Scene3D {
             return true
         }
 
+        /** How much of the layer shows (1 whole, 0 gone): it fades smoothly as the camera nears its middle. */
+        fun fade(): Float {
+            val dx = px - cx; val dy = py - cy; val dz = pz - cz
+            val qz = cr[2] * dx + cr[5] * dy + cr[8] * dz
+            val t = ((qz - FADE_END * f0) / ((FADE_START - FADE_END) * f0)).coerceIn(0.0, 1.0)
+            return (t * t * (3.0 - 2.0 * t)).toFloat()
+        }
+
         /** The layer's middle as the preview's flat layer can show it; null when behind the camera. */
         fun pose(): Pose? {
             val o = FloatArray(2)
@@ -201,7 +215,7 @@ object Scene3D {
             val a = atan2(-m[7], m[8])
             val g = atan2(m[3], m[0])
             val d = 180.0 / PI
-            return Pose(o[0], o[1], (f / qz).toFloat(), qz.toFloat(), (a * d).toFloat(), (b * d).toFloat(), (g * d).toFloat())
+            return Pose(o[0], o[1], (f / qz).toFloat(), qz.toFloat(), (a * d).toFloat(), (b * d).toFloat(), (g * d).toFloat(), fade())
         }
     }
 
