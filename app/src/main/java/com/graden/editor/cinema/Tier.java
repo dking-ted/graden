@@ -13,7 +13,8 @@ import java.io.FileReader;
  * model, and a cheaper preview. "Full" is the original behaviour. Auto picks one; the user can override it.
  */
 public final class Tier {
-    public static final int AUTO = 0, LIGHT = 1, FULL = 2;
+    /** The user's choices, in the order the Phone mode switch shows them. */
+    public static final int AUTO = 0, LIGHT = 1, FAST = 2, TURBO = 3, FULL = 4;
     private static volatile int mode = -1;
     private static volatile int detected = -1;
 
@@ -22,23 +23,53 @@ public final class Tier {
     /** The user's choice: AUTO, LIGHT or FULL. */
     public static int mode(Context c) {
         int m = mode;
-        if (m < 0) { m = Math.max(0, Math.min(2, prefs(c).getInt("mode", AUTO))); mode = m; }
+        if (m < 0) { m = Math.max(0, Math.min(FULL, prefs(c).getInt("level", AUTO))); mode = m; }
         return m;
     }
 
     public static void setMode(Context c, int m) {
-        m = Math.max(0, Math.min(2, m));
-        prefs(c).edit().putInt("mode", m).apply();
+        m = Math.max(0, Math.min(FULL, m));
+        prefs(c).edit().putInt("level", m).apply();
         mode = m;
     }
 
-    /** True when Cinema should run in its lighter form on this phone, right now. */
-    public static boolean light(Context c) {
+    /** The level in force: LIGHT, FAST, TURBO or FULL. Auto is FAST on a weak phone and FULL on any other. */
+    public static int level(Context c) {
         int m = mode(c);
-        if (m == LIGHT) return true;
-        if (m == FULL) return false;
+        if (m != AUTO) return m;
         if (detected < 0) detected = detect(c) ? 1 : 0;
-        return detected == 1;
+        return detected == 1 ? FAST : FULL;
+    }
+
+    /** True when Cinema should run in a lighter form (anything but FULL). */
+    public static boolean light(Context c) { return level(c) != FULL; }
+
+    /** About how many video frames a second get analysed; 0 means every frame. */
+    public static float targetFps(Context c) {
+        switch (level(c)) {
+            case LIGHT: return 12f;
+            case FAST: return 8f;
+            case TURBO: return 5f;
+            default: return 0f;
+        }
+    }
+
+    /** How many analysed frames in a row may reuse the last depth instead of running the depth model. */
+    public static int depthHold(Context c) {
+        switch (level(c)) {
+            case FAST: return 2;
+            case TURBO: return 3;
+            default: return 0;
+        }
+    }
+
+    /** The object detector runs on every this-many analysed frames. */
+    public static int detectEvery(Context c) {
+        switch (level(c)) {
+            case FAST: return 4;
+            case TURBO: return 6;
+            default: return 3;
+        }
     }
 
     private static boolean detect(Context c) {

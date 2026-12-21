@@ -21,6 +21,10 @@ public final class AiEngine implements AutoCloseable {
     private static final int DEPTH=518;
     private final Context context;
     private Npu depth,detector;private Matte matte;private float[] lastBoxes=new float[0];private int detectClock;
+    /** Speed settings from the phone mode: how long depth may be reused, and how often objects are looked for. */
+    private int holdMax,sinceKey,detectEvery=3;
+    /** Where the time goes, for the progress line. */
+    private volatile long modelNs,matteNs;private volatile int modelRuns,heldFrames,matteFrames;
     private static final int DETECT=640;
     /** YOLOX (Apache-2.0), every third frame: people, animals and everyday objects. Between runs the last boxes stand. */
     private float[] detect(Bitmap input)throws Exception{
@@ -46,7 +50,7 @@ public final class AiEngine implements AutoCloseable {
             if(handle!=0){final long h=handle;o.addDelegate(new Delegate(){public long getNativeHandle(){return h;}});
                 // Some Hexagon chips (seen on Snapdragon 7 Gen 3) refuse a graph when it is finalised. Then the model runs on the CPU.
                 try{r=new Interpreter(f,o);onNpu=true;}catch(Throwable e){android.util.Log.w("Cinema","NPU refused "+model+", using CPU",e);nClose(handle);handle=0;o=new Interpreter.Options();}}
-            if(r==null){int cores=Runtime.getRuntime().availableProcessors();o.setNumThreads(model.startsWith("depth")||model.startsWith("rvm_")?Math.max(2,Math.min(4,cores/2)):Math.max(1,Math.min(2,cores/4)));r=new Interpreter(f,o);}
+            if(r==null){o.setNumThreads(threadsFor(model));r=new Interpreter(f,o);}
             run=r;
         }
         public void close(){run.close();if(handle!=0)nClose(handle);handle=0;}
@@ -65,7 +69,9 @@ public final class AiEngine implements AutoCloseable {
         void run(){src.rewind();pha.rewind();fgr.rewind();for(Object b:in)((ByteBuffer)b).rewind();for(Object b:out.values())((ByteBuffer)b).rewind();net.run.runForMultipleInputsOutputs(in,out);for(Map.Entry<Integer,Integer> e:state.entrySet()){Object x=in[e.getValue()];in[e.getValue()]=out.get(e.getKey());out.put(e.getKey(),x);}pha.rewind();fgr.rewind();}
         public void close(){net.close();}
     }
-    private ByteBuffer dIn,dOut;private float[] dRaw;
+    private ByteBuffer depthIn,depthOut;
+    /** CPU threads for one model. Light: the three models share the cores instead of each asking for nearly all of them. */
+    private int threadsFor(String model){int cores=Runtime.getRuntime().availableProcessors();if(!Tier.light(context))return Math.max(2,Math.min(7,cores-1));return model.startsWith("depth")?Math.max(2,cores/2):Math.max(2,cores/4);}
     private float[] previousDepth;
     private int[] previousRgb;
     private final SceneDepth sceneDepth=new SceneDepth();
@@ -82,6 +88,7 @@ public final class AiEngine implements AutoCloseable {
     }
     public AiEngine(Context context) throws Exception {
         this.context=context;
+        holdMax=Tier.depthHold(context);detectEvery=Math.max(1,Tier.detectEvery(context));
         depth=new Npu("depth.tflite");
     }
     private Matte matteFor(Bitmap b)throws Exception{
@@ -109,27 +116,28 @@ public final class AiEngine implements AutoCloseable {
         int dh=Math.max(14,Math.round(input.getHeight()*518f/Math.max(input.getWidth(),input.getHeight())/14)*14);
         Bitmap small=Bitmap.createScaledBitmap(input,dw,dh,true);
         int[] rgb=new int[dw*dh];small.getPixels(rgb,0,dw,0,0,dw,dh);
-        float[] values;
-        {   // The NPU model takes a fixed 518 square; its answer is resampled to the original's size.
-            Bitmap square=Bitmap.createScaledBitmap(input,DEPTH,DEPTH,true);if(dIn==null){dIn=ByteBuffer.allocateDirect(DEPTH*DEPTH*12).order(ByteOrder.nativeOrder());dOut=ByteBuffer.allocateDirect(DEPTH*DEPTH*4).order(ByteOrder.nativeOrder());dRaw=new float[DEPTH*DEPTH];}ByteBuffer in=dIn,out=dOut;in.clear();out.clear();
-            rgb(square,in);if(square!=input)square.recycle();in.rewind();depth.run.run(in,out);out.rewind();float[] raw=dRaw;out.asFloatBuffer().get(raw);values=new float[dw*dh];
+        // A steady shot reuses the last depth, moved along with the picture, instead of running the model again.
+        float[] values=holdMax>0&&sinceKey<holdMax?sceneDepth.carry(rgb,dw,dh):null;
+        boolean ran=values==null;
+        if(ran){   // The NPU model takes a fixed 518 square; its answer is resampled to the original's size.
+            Bitmap square=Bitmap.createScaledBitmap(input,DEPTH,DEPTH,true);if(depthIn==null){depthIn=ByteBuffer.allocateDirect(DEPTH*DEPTH*12).order(ByteOrder.nativeOrder());depthOut=ByteBuffer.allocateDirect(DEPTH*DEPTH*4).order(ByteOrder.nativeOrder());}ByteBuffer in=depthIn,out=depthOut;in.clear();out.clear();
+            rgb(square,in);if(square!=input)square.recycle();in.rewind();long t0=System.nanoTime();depth.run.run(in,out);modelNs+=System.nanoTime()-t0;modelRuns++;out.rewind();float[] raw=new float[DEPTH*DEPTH];out.asFloatBuffer().get(raw);values=new float[dw*dh];
             for(int y=0;y<dh;y++){float sy=(y+.5f)/dh*DEPTH-.5f;int y0=Math.max(0,(int)Math.floor(sy)),y1=Math.min(DEPTH-1,y0+1);float fy=Math.max(0,sy-y0);for(int x=0;x<dw;x++){float sx=(x+.5f)/dw*DEPTH-.5f;int x0=Math.max(0,(int)Math.floor(sx)),x1=Math.min(DEPTH-1,x0+1);float fx=Math.max(0,sx-x0);values[y*dw+x]=(raw[y0*DEPTH+x0]*(1-fx)+raw[y0*DEPTH+x1]*fx)*(1-fy)+(raw[y1*DEPTH+x0]*(1-fx)+raw[y1*DEPTH+x1]*fx)*fy;}}
         }
         if(small!=input)small.recycle();
-        values=sceneDepth.update(values,rgb,dw,dh);int[] depthPx=new int[values.length];for(int i=0;i<values.length;i++){int q=Math.round(values[i]*255);depthPx[i]=0xff000000|q<<16|q<<8|q;}
+        if(ran){values=sceneDepth.update(values,rgb,dw,dh);sinceKey=0;}else{sinceKey++;heldFrames++;}
         Maps result=new Maps();result.width=dw;result.height=dh;result.values=values;result.scene=sceneDepth.scene;result.cut=sceneDepth.cut;
-        result.depth=Bitmap.createBitmap(depthPx,dw,dh,Bitmap.Config.ARGB_8888);
         return result;
     }
     /** Matting, in frame order, after that frame's depth stage. The original's cut reset happens here, on the same frame. */
     /** Object detection, in frame order: its own pipeline stage, so it never holds up depth or matting. */
-    public void detectStage(Bitmap input,Maps result) throws Exception {if(detectClock++%2==0||result.cut)lastBoxes=detect(input);result.boxes=lastBoxes;}
+    public void detectStage(Bitmap input,Maps result) throws Exception {if(detectClock++%detectEvery==0||result.cut)lastBoxes=detect(input);result.boxes=lastBoxes;}
     public void matteStage(Bitmap input,boolean hair,Maps result) throws Exception {
         if(result.cut&&matte!=null)matte.forget();
         int dw=result.width,dh=result.height;float[] values=result.values;
         if(hair) {
             try {
-                Matte mt=matteFor(input);Bitmap sized=input.getWidth()==mt.w&&input.getHeight()==mt.h?input:Bitmap.createScaledBitmap(input,mt.w,mt.h,true);rgb(sized,mt.src);if(sized!=input)sized.recycle();mt.run();result.foreground=Bitmap.createBitmap(mt.w,mt.h,Bitmap.Config.ARGB_8888);
+                Matte mt=matteFor(input);Bitmap sized=input.getWidth()==mt.w&&input.getHeight()==mt.h?input:Bitmap.createScaledBitmap(input,mt.w,mt.h,true);rgb(sized,mt.src);if(sized!=input)sized.recycle();long t0=System.nanoTime();mt.run();matteNs+=System.nanoTime()-t0;matteFrames++;result.foreground=Bitmap.createBitmap(mt.w,mt.h,Bitmap.Config.ARGB_8888);
                 // Preserve unassociated foreground colour for GL composition.
                 result.foreground.setPremultiplied(false);nPack(mt.pha,mt.fgr,result.foreground);FloatBuffer alpha=mt.pha.asFloatBuffer();
                 float[] person=new float[values.length];int count=0;
@@ -140,6 +148,8 @@ public final class AiEngine implements AutoCloseable {
             result.foreground=Bitmap.createBitmap(1,1,Bitmap.Config.ARGB_8888);
         }
     }
+    /** For the progress line: how often the depth model ran, and what each run and each matte cost. */
+    public String stats(){int runs=modelRuns,all=runs+heldFrames,m=matteFrames;if(runs==0)return "";return String.format(Locale.US," · depth %.1fs (ran %d of %d)%s",modelNs/1e9/runs,runs,all,m>0?String.format(Locale.US," · matte %.1fs",matteNs/1e9/m):"");}
     private static float distance(int a,int b){return (Math.abs((a>>16&255)-(b>>16&255))+Math.abs((a>>8&255)-(b>>8&255))+Math.abs((a&255)-(b&255)))/765f;}
     public void close(){previousDepth=null;previousRgb=null;sceneDepth.reset();depth.close();if(detector!=null)detector.close();if(matte!=null)matte.close();}
 }

@@ -6,6 +6,22 @@ public final class SceneDepth {
  private int[] lastRgb;private float[] lastDepth;private int width,height;private float scale,offset;public int scene=-1;public boolean cut;
  public void reset(){lastRgb=null;lastDepth=null;scene=-1;}
  static float color(int a,int b){return (Math.abs((a>>16&255)-(b>>16&255))+Math.abs((a>>8&255)-(b>>8&255))+Math.abs((a&255)-(b&255)))/765f;}
+ /** Largest average change between two frames (after the picture's own shift) that still counts as a steady shot. */
+ private static final float STEADY=.035f;
+ /** A frame the depth model is not run on: the last depth, moved along with the picture. Null when the frame needs the model after all: no history yet, a cut, or more change than a steady shot has. */
+ public float[] carry(int[] rgb,int w,int h){
+  if(lastRgb==null||w!=width||h!=height)return null;
+  int[] a=new int[48],b=new int[48];int n=0;float hist=0;
+  for(int i=0;i<rgb.length;i+=13){for(int c=0;c<3;c++){a[c*16+((rgb[i]>>(c*8))&255)/16]++;b[c*16+((lastRgb[i]>>(c*8))&255)/16]++;}n++;}
+  for(int i=0;i<48;i++)hist+=Math.abs(a[i]-b[i]);hist/=Math.max(1,6*n);
+  int dx=0,dy=0;float best=1;
+  for(int yy=-16;yy<=16;yy+=4)for(int xx=-16;xx<=16;xx+=4){float sum=0;int count=0;for(int y=18;y<h-18;y+=8)for(int x=18;x<w-18;x+=8){sum+=color(rgb[y*w+x],lastRgb[(y+yy)*w+x+xx]);count++;}float err=sum/Math.max(1,count);if(err<best){best=err;dx=xx;dy=yy;}}
+  if(best>STEADY||hist>.2f)return null;
+  float[] out=new float[lastDepth.length];
+  for(int y=0;y<h;y++)for(int x=0;x<w;x++){int xx=x+dx,yy=y+dy;out[y*w+x]=xx>=0&&xx<w&&yy>=0&&yy<h?lastDepth[yy*w+xx]:lastDepth[y*w+x];}
+  lastRgb=rgb.clone();lastDepth=out.clone();cut=false;
+  return out;
+ }
  public float[] update(float[] raw,int[] rgb,int w,int h){for(float x:raw)if(!Float.isFinite(x))throw new IllegalArgumentException("Invalid model depth");boolean first=lastRgb==null||w!=width||h!=height;int dx=0,dy=0;float best=1;float hist=0;
  if(!first){int[] a=new int[48],b=new int[48];int n=0;for(int i=0;i<rgb.length;i+=13){for(int c=0;c<3;c++){a[c*16+((rgb[i]>>(c*8))&255)/16]++;b[c*16+((lastRgb[i]>>(c*8))&255)/16]++;}n++;}for(int i=0;i<48;i++)hist+=Math.abs(a[i]-b[i]);hist/=Math.max(1,6*n);
  for(int yy=-16;yy<=16;yy+=4)for(int xx=-16;xx<=16;xx+=4){float sum=0;int count=0;for(int y=18;y<h-18;y+=8)for(int x=18;x<w-18;x+=8){sum+=color(rgb[y*w+x],lastRgb[(y+yy)*w+x+xx]);count++;}float err=sum/Math.max(1,count);if(err<best){best=err;dx=xx;dy=yy;}}}
