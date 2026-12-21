@@ -1348,7 +1348,11 @@ private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
                 for (j in 0..n) for (i in 0..n) {
                     if (!fr.point(bw * i / n.toFloat() - pc.x, bh * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
                 }
-                if (seen) drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, null) }
+                val fade = fr.fade()
+                if (seen && fade > 0.003f) {
+                    val paint = android.graphics.Paint().apply { alpha = (fade * 255f).toInt().coerceIn(0, 255) }
+                    drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, paint) }
+                }
             }
         }
     }
@@ -1459,6 +1463,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                                 rotationX = po.rx * com.graden.editor.Scene3D.ANDROID_RX
                                 rotationY = po.ry * com.graden.editor.Scene3D.ANDROID_RY
                                 rotationZ = po.rz
+                                alpha = (alpha * po.fade).coerceAtLeast(0.004f)
                                 cameraDistance = po.zc.coerceAtLeast(64f)
                             }
                         }
