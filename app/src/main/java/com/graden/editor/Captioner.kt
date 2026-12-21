@@ -257,6 +257,10 @@ object Captioner {
         return words
     }
 
+    /** The words of whisper.cpp's [json] with their start and end times, [time] mapping µs: for tools that cut by word. */
+    fun timedWords(json: String, time: (Long) -> Long): List<Triple<String, Long, Long>> =
+        whisperWords(JSONObject(json), time).map { Triple(it.text, it.startUs, it.endUs) }
+
     /** Words (µs from the sound's start) to captions in source time. */
     private fun cues(words: List<Word>, labels: SoundClassifier.Labels?, turns: List<Speakers.Turn>?, samples: Int, offsetUs: Long): List<Cue> {
         // What the sound classifier heard under each word: sung, spoken, or only music (then Whisper made it up).

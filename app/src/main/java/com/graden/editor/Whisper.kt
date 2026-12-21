@@ -52,9 +52,9 @@ object Whisper {
         val multilingual: Boolean get() = h != 0L && nativeMultilingual(h)
 
         /** 16 kHz mono [pcm] to whisper.cpp's JSON (see whisper_jni.cpp); null when it failed or was cancelled. */
-        fun transcribe(pcm: FloatArray, lang: String, progress: (Int) -> Unit): String? {
+        fun transcribe(pcm: FloatArray, lang: String, prompt: String? = null, progress: (Int) -> Unit): String? {
             if (h == 0L) return null
-            return nativeTranscribe(h, pcm, lang, threads, null, object : WhisperProgress() { override fun onProgress(percent: Int) = progress(percent) })
+            return nativeTranscribe(h, pcm, lang, threads, prompt, object : WhisperProgress() { override fun onProgress(percent: Int) = progress(percent) })
                 ?.toString(Charsets.UTF_8)
         }
 
