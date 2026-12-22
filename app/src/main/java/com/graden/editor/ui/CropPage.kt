@@ -299,7 +299,7 @@ fun CropPage(vm: EditorViewModel, soon: (String) -> Unit) {
             Text("Coming soon", color = Palette.TextDim, fontSize = 11.sp, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((icon, label) in listOf(
-                    Lucide.Droplet to "Chroma key", Lucide.UserCut to "Remove background", Lucide.Circle to "Mask",
+                    Lucide.Droplet to "Chroma key", Lucide.UserCut to "Remove background",
                     Lucide.Sparkles to "Smart crop", Lucide.Feather to "Soft edges",
                 )) Row(
                     Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xFF2C2D34)).clickable { soon(label) }
