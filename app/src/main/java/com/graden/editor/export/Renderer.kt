@@ -845,13 +845,29 @@ class Compositor(private val context: Context, private val project: ExportProjec
         val area = com.graden.editor.CaptionRender.videoRect(project.tracks, project.assets, project.hidden, us, cw.toFloat(), ch.toFloat(), project.meta.scaling == "Fill")
         val into = us - clip.startUs
         val moving = com.graden.editor.TextAnim.moving(cap, into, clip.durationUs)
-        val key = cap.hashCode().toString() + "@" + area.toShortString() + (if (moving) "#$into" else "")
+        // A 3D text is drawn finer when the camera is near it, so it stays sharp as it grows on the screen.
+        val p3 = clip.p3
+        var fr3: com.graden.editor.Scene3D.Frame3? = null
+        var pc3: android.graphics.PointF? = null
+        var s3 = 1f
+        if (p3 != null) {
+            pc3 = com.graden.editor.CaptionRender.centre(cap, area)
+            if (pc3 != null) {
+                val fw0 = cw.toFloat(); val fh0 = ch.toFloat()
+                fr3 = com.graden.editor.Scene3D.Frame3(fw0, fh0, project.meta.cam.at(us), pc3.x - fw0 / 2f + p3.x * fw0, pc3.y - fh0 / 2f + p3.y * fh0, p3.depth, p3.rx, p3.ry, p3.rz)
+                val lim = minOf(3f, Math.sqrt(14_000_000.0 / (fw0 * fh0)).toFloat(), 4096f / maxOf(fw0, fh0))
+                s3 = Math.ceil((fr3.pose()?.k ?: 1f).coerceIn(1f, maxOf(1f, lim)).toDouble() * 2.0).toFloat() / 2f
+            }
+        }
+        val bw3 = (cw * s3).toInt()
+        val bh3 = (ch * s3).toInt()
+        val key = cap.hashCode().toString() + "@" + area.toShortString() + (if (moving) "#$into" else "") + "x$s3"
         val tt = textTex.getOrPut(t.id) { TextTex() }
         if (key != tt.key || tt.tex == 0) {
             // One picture per lane, cleared and drawn again, so an animating text doesn't make a new one every frame.
-            val bmp = tt.bmp?.takeIf { it.width == cw && it.height == ch } ?: android.graphics.Bitmap.createBitmap(cw, ch, android.graphics.Bitmap.Config.ARGB_8888).also { tt.bmp?.recycle(); tt.bmp = it }
+            val bmp = tt.bmp?.takeIf { it.width == bw3 && it.height == bh3 } ?: android.graphics.Bitmap.createBitmap(bw3, bh3, android.graphics.Bitmap.Config.ARGB_8888).also { tt.bmp?.recycle(); tt.bmp = it }
             bmp.eraseColor(0)
-            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, into, clip.durationUs)
+            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp).also { if (s3 != 1f) it.scale(s3, s3) }, cap, area, into, clip.durationUs)
             if (tt.tex == 0) tt.tex = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tt.tex)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -865,12 +881,11 @@ class Compositor(private val context: Context, private val project: ExportProjec
         var prog = captionProg
         var m3: FloatArray? = null
         var fade3 = 1f
-        val p3 = clip.p3
         if (p3 != null) {
-            val pc = com.graden.editor.CaptionRender.centre(cap, area)
-            if (pc != null) {
+            val pc = pc3
+            val fr = fr3
+            if (pc != null && fr != null) {
                 val fw = cw.toFloat(); val fh = ch.toFloat()
-                val fr = com.graden.editor.Scene3D.Frame3(fw, fh, project.meta.cam.at(us), pc.x - fw / 2f, pc.y - fh / 2f, p3.depth, p3.rx, p3.ry, 0f)
                 val src = floatArrayOf(0f, 0f, fw, 0f, fw, fh, 0f, fh)
                 val dst = FloatArray(8)
                 var seen = true
@@ -1039,7 +1054,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
         var fade3 = 1f
         val m = if (p3 == null) flat else {
             // A 3D layer: the picture's rectangle placed by the layer and the camera, drawn with perspective.
-            val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx, ty, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat())
+            val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx + p3.x * cw, ty + p3.y * ch, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat() + p3.rz)
             val quadSrc = floatArrayOf(bx, by, bx + bw, by, bx + bw, by + bh, bx, by + bh)
             val quadDst = FloatArray(8)
             var seen = true
