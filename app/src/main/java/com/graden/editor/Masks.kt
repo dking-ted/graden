@@ -50,8 +50,10 @@ data class Mask(
     val invert: Boolean = false,
     val mode: Int = ADD,
     val on: Boolean = true,
+    /** What to call it in the list (the ready-made shapes are named); empty: named after its kind. */
+    val name: String = "",
 ) {
-    val label: String get() = when (kind) { RECT -> "Rectangle"; ELLIPSE -> "Ellipse"; else -> "Shape" }
+    val label: String get() = name.ifBlank { when (kind) { RECT -> "Rectangle"; ELLIPSE -> "Ellipse"; else -> "Shape" } }
 
     companion object {
         const val RECT = 0
@@ -69,7 +71,7 @@ data class Mask(
                     .put("hw", m.hw.toDouble()).put("hh", m.hh.toDouble()).put("r", m.rot.toDouble()).put("cn", m.corner.toDouble())
                     .put("p", JSONArray().apply { m.pts.forEach { put(it.toDouble()) } }).put("sm", m.smooth)
                     .put("f", m.feather.toDouble()).put("g", m.grow.toDouble()).put("o", m.opacity.toDouble())
-                    .put("inv", m.invert).put("m", m.mode).put("on", m.on)
+                    .put("inv", m.invert).put("m", m.mode).put("on", m.on).put("nm", m.name)
             )
         }
 
@@ -90,6 +92,7 @@ data class Mask(
                     feather = o.optDouble("f", 0.0).toFloat(), grow = o.optDouble("g", 0.0).toFloat(),
                     opacity = o.optDouble("o", 1.0).toFloat(), invert = o.optBoolean("inv", false),
                     mode = o.optInt("m", ADD).coerceIn(ADD, INTERSECT), on = o.optBoolean("on", true),
+                    name = o.optString("nm", ""),
                 )
             }
             return out
