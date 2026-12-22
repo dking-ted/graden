@@ -1332,25 +1332,29 @@ private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
         if (p3 == null) {
             drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
         } else {
-            // A 3D text: drawn flat into a picture, then laid on a fine grid whose points are placed by the camera.
-            val bw = size.width.toInt().coerceAtLeast(1)
-            val bh = size.height.toInt().coerceAtLeast(1)
-            val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
-                ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
-            bmp.eraseColor(0)
-            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, demo ?: (us - clip.startUs), clip.durationUs)
+            // A 3D text: drawn flat into a picture (finer when the camera is near it, so it stays sharp), then laid on a
+            // fine grid whose points are placed by the camera.
             val pc = com.graden.editor.CaptionRender.centre(cap, area)
             if (pc != null) {
-                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f, pc.y - size.height / 2f, p3.depth, p3.rx, p3.ry, 0f)
+                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f + p3.x * size.width, pc.y - size.height / 2f + p3.y * size.height, p3.depth, p3.rx, p3.ry, p3.rz)
+                val fade = fr.fade()
+                val sharp = kotlin.math.ceil(((fr.pose()?.k ?: 1f).coerceIn(1f, 2.5f) * 2f).toDouble()).toFloat() / 2f
+                val bw = (size.width * sharp).toInt().coerceAtLeast(1)
+                val bh = (size.height * sharp).toInt().coerceAtLeast(1)
+                val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
+                    ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
+                bmp.eraseColor(0)
+                val bc = android.graphics.Canvas(bmp)
+                bc.scale(sharp, sharp)
+                com.graden.editor.CaptionRender.draw(bc, cap, area, demo ?: (us - clip.startUs), clip.durationUs)
                 val n = 12
                 val verts = FloatArray((n + 1) * (n + 1) * 2)
                 var seen = true
                 for (j in 0..n) for (i in 0..n) {
-                    if (!fr.point(bw * i / n.toFloat() - pc.x, bh * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
+                    if (!fr.point(size.width * i / n.toFloat() - pc.x, size.height * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
                 }
-                val fade = fr.fade()
                 if (seen && fade > 0.003f) {
-                    val paint = android.graphics.Paint().apply { alpha = (fade * 255f).toInt().coerceIn(0, 255) }
+                    val paint = android.graphics.Paint().apply { isFilterBitmap = true; alpha = (fade * 255f).toInt().coerceIn(0, 255) }
                     drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, paint) }
                 }
             }
@@ -1452,7 +1456,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         // (the export is exact, with perspective across the picture).
                         val p3 = shownClip?.p3
                         if (p3 != null && look == null) {
-                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), tf.x * size.width, tf.y * size.height, p3.depth, p3.rx, p3.ry, tf.rot)
+                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), (tf.x + p3.x) * size.width, (tf.y + p3.y) * size.height, p3.depth, p3.rx, p3.ry, tf.rot + p3.rz)
                             val po = fr.pose()
                             if (po == null) alpha = 0.004f
                             else {
