@@ -84,6 +84,7 @@ class ProjectStore(private val dir: File) {
                 .putOpt("bt", if (c.beats.isEmpty()) null else JSONArray().apply { c.beats.forEach { put(it) } })
                 .apply { if (c.group != 0L) put("gp", c.group) }
                 .putOpt("p3", c.p3?.toJson())
+                .putOpt("mk", Mask.toJson(c.masks))
                 .putOpt("snd", if (c.snd.isDefault) null else JSONObject().put("v", c.snd.volume.toDouble()).put("m", c.snd.muted)
                     .put("n", c.snd.normalize).put("fi", c.snd.fadeInUs).put("fo", c.snd.fadeOutUs).put("p", c.snd.pan.toDouble())
                     .put("b", c.snd.bass.toDouble()).put("mi", c.snd.mid.toDouble()).put("t", c.snd.treble.toDouble()).put("pi", c.snd.pitch.toDouble())
@@ -118,6 +119,7 @@ class ProjectStore(private val dir: File) {
                 o.optJSONArray("bt")?.let { a -> (0 until a.length()).map { a.getLong(it) }.sorted() } ?: emptyList(),
                 group = o.optLong("gp", 0L),
                 p3 = P3.fromJson(o.optJSONArray("p3")),
+                masks = Mask.fromJson(o.optJSONArray("mk")),
             )
         }
 

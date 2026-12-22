@@ -4417,6 +4417,151 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         cropFrame = null
     }
 
+    // ---- the mask page -----------------------------------------------------------------
+
+    class MaskSession(val clipId: Long, val asset: MediaAsset, val before: List<Mask>)
+
+    var maskSession by mutableStateOf<MaskSession?>(null)
+        private set
+    /** The masks being edited on the page; they go onto the clip when Done is tapped. */
+    var maskDraft by mutableStateOf<List<Mask>>(emptyList())
+        private set
+    /** The mask chosen (-1: none), and whether points of a free shape are being placed. */
+    var maskSel by mutableStateOf(-1)
+        private set
+    var maskPen by mutableStateOf(false)
+        private set
+    /** The point of a free shape last touched (-1: none): the one Delete point takes away. */
+    var maskPoint by mutableStateOf(-1)
+    /** A still of the clip at the playhead to place the masks against. */
+    var maskFrame by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+
+    /** The clip's masks as the preview draws them (null: none on). */
+    fun maskFor(c: Clip?): MaskRun? {
+        if (c == null || c.masks.isEmpty()) return null
+        val a = assets[c.assetId] ?: return null
+        return MaskCache.get(c.masks, a.width.toFloat() / a.height.coerceAtLeast(1))
+    }
+
+    /** The Mask tool: opens the mask page for the selected picture, or the one on top at the playhead. */
+    fun openMask(): Boolean {
+        val l = (canvasClip() ?: topVideoAt(playheadUs))?.takeIf { it.trackId !in lockedTracks } ?: return false
+        val a = assets[l.clip.assetId] ?: return false
+        pause()
+        selectedClipId = l.clip.id
+        maskSession = MaskSession(l.clip.id, a, l.clip.masks)
+        maskDraft = l.clip.masks
+        maskSel = if (l.clip.masks.isEmpty()) -1 else 0
+        maskPen = false
+        maskPoint = -1
+        maskFrame = null
+        val atUs = l.clip.srcAt((playheadUs - l.clip.startUs).coerceIn(0L, l.clip.durationUs - 1))
+        viewModelScope.launch {
+            maskFrame = withContext(Dispatchers.IO) { runCatching { stillOf(a, atUs) }.getOrNull() }
+        }
+        return true
+    }
+
+    fun selectMask(i: Int) {
+        val target = maskDraft.getOrNull(i)?.id
+        if (i != maskSel) {
+            dropUnfinishedMask()
+            maskPen = false
+            maskPoint = -1
+        }
+        // By its number, as taking away an unfinished shape moves the others up.
+        maskSel = if (target == null) -1 else maskDraft.indexOfFirst { it.id == target }
+    }
+
+    fun maskAdd(kind: Int) {
+        if (maskDraft.size >= Mask.MAX_MASKS) { tell("Up to ${Mask.MAX_MASKS} masks on a clip"); return }
+        dropUnfinishedMask()
+        val id = (maskDraft.maxOfOrNull { it.id } ?: 0L) + 1
+        maskDraft = maskDraft + Mask(id, kind)
+        maskSel = maskDraft.lastIndex
+        maskPen = kind == Mask.PATH
+        maskPoint = -1
+    }
+
+    fun maskEdit(i: Int, f: (Mask) -> Mask) {
+        if (i !in maskDraft.indices) return
+        maskDraft = maskDraft.mapIndexed { j, m -> if (j == i) f(m) else m }
+    }
+
+    fun maskDelete(i: Int) {
+        if (i !in maskDraft.indices) return
+        maskDraft = maskDraft.filterIndexed { j, _ -> j != i }
+        maskSel = if (maskDraft.isEmpty()) -1 else i.coerceAtMost(maskDraft.lastIndex)
+        maskPen = false
+        maskPoint = -1
+    }
+
+    fun maskDuplicate(i: Int) {
+        val m = maskDraft.getOrNull(i) ?: return
+        if (maskDraft.size >= Mask.MAX_MASKS) { tell("Up to ${Mask.MAX_MASKS} masks on a clip"); return }
+        val id = (maskDraft.maxOfOrNull { it.id } ?: 0L) + 1
+        // A little to one side, so the copy can be seen.
+        val copy = m.copy(id = id, cx = m.cx + 0.04f, cy = m.cy + 0.04f, pts = m.pts.mapIndexed { k, v -> v + 0.04f })
+        maskDraft = maskDraft.take(i + 1) + copy + maskDraft.drop(i + 1)
+        maskSel = i + 1
+        maskPen = false
+        maskPoint = -1
+    }
+
+    fun maskClear() {
+        maskDraft = emptyList()
+        maskSel = -1
+        maskPen = false
+        maskPoint = -1
+    }
+
+    fun maskStartPen() {
+        if (maskDraft.getOrNull(maskSel)?.kind == Mask.PATH) maskPen = true
+    }
+
+    fun maskEndPen() {
+        maskPen = false
+        dropUnfinishedMask()
+    }
+
+    /** A free shape with fewer than three points is no shape: it is taken away. */
+    private fun dropUnfinishedMask() {
+        val i = maskSel
+        val m = maskDraft.getOrNull(i) ?: return
+        if (m.kind == Mask.PATH && m.pts.size < 6) {
+            maskDraft = maskDraft.filterIndexed { j, _ -> j != i }
+            maskSel = if (maskDraft.isEmpty()) -1 else i.coerceAtMost(maskDraft.lastIndex)
+        }
+    }
+
+    fun maskDropPoint() {
+        val i = maskSel
+        val m = maskDraft.getOrNull(i) ?: return
+        if (m.kind != Mask.PATH || m.pts.size <= 6) { tell("A shape needs at least 3 points"); return }
+        val n = m.pts.size / 2
+        val p = if (maskPoint in 0 until n) maskPoint else n - 1
+        maskEdit(i) { it.copy(pts = it.pts.filterIndexed { k, _ -> k / 2 != p }) }
+        maskPoint = -1
+    }
+
+    fun applyMask() {
+        val s = maskSession ?: return
+        dropUnfinishedMask()
+        val keep = maskDraft.filter { it.kind != Mask.PATH || it.pts.size >= 6 }
+        if (keep != s.before) commit(withClip(s.clipId) { listOf(it.copy(masks = keep)) })
+        closeMask()
+    }
+
+    fun closeMask() {
+        maskSession = null
+        maskFrame = null
+        maskDraft = emptyList()
+        maskSel = -1
+        maskPen = false
+        maskPoint = -1
+    }
+
     // ---- stabilisation ---------------------------------------------------------------
 
     /** The clip open on the Stabilize page (null: closed). */
