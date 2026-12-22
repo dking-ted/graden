@@ -13,11 +13,23 @@ import kotlin.math.sin
  * top edge away (degrees), [ry] turns its right edge away. Its own turn on the screen stays [Tf.rot]. A clip with no
  * P3 is flat and the camera does not move it.
  */
-data class P3(val depth: Float = 0f, val rx: Float = 0f, val ry: Float = 0f) {
-    fun toJson(): JSONArray = JSONArray().put(depth.toDouble()).put(rx.toDouble()).put(ry.toDouble())
+data class P3(
+    val depth: Float = 0f,
+    val rx: Float = 0f,
+    val ry: Float = 0f,
+    /** Moves it sideways and up/down in the scene, on top of the clip's own position (fractions of the canvas). */
+    val x: Float = 0f,
+    val y: Float = 0f,
+    /** Turns it on the screen (degrees), on top of the clip's own turn. */
+    val rz: Float = 0f,
+) {
+    fun toJson(): JSONArray = JSONArray().put(depth.toDouble()).put(rx.toDouble()).put(ry.toDouble()).put(x.toDouble()).put(y.toDouble()).put(rz.toDouble())
 
     companion object {
-        fun fromJson(a: JSONArray?): P3? = if (a == null || a.length() < 3) null else P3(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 0.0).toFloat())
+        fun fromJson(a: JSONArray?): P3? = if (a == null || a.length() < 3) null else P3(
+            a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 0.0).toFloat(),
+            a.optDouble(3, 0.0).toFloat(), a.optDouble(4, 0.0).toFloat(), a.optDouble(5, 0.0).toFloat(),
+        )
     }
 }
 
@@ -158,6 +170,18 @@ object Scene3D {
         val yw = doubleArrayOf(cos(y), 0.0, sin(y), 0.0, 1.0, 0.0, -sin(y), 0.0, cos(y))
         val pt = doubleArrayOf(1.0, 0.0, 0.0, 0.0, cos(p), sin(p), 0.0, -sin(p), cos(p))
         return mul(yw, mul(pt, rotZ(rad(rollDeg))))
+    }
+
+    /**
+     * The point ([u], [v]) of a layer (pixels from its middle, on its own plane) in the world, written to [out] at [i]:
+     * the layer's middle is [tx], [ty] from the canvas centre and [depth] behind it, turned by [rx], [ry], [rz] degrees.
+     * [ch] is the canvas height the units are in.
+     */
+    fun worldPoint(ch: Float, tx: Float, ty: Float, depth: Float, rx: Float, ry: Float, rz: Float, u: Float, v: Float, out: FloatArray, i: Int) {
+        val r = layerRot(rx, ry, rz)
+        out[i] = (tx + r[0] * u + r[1] * v).toFloat()
+        out[i + 1] = (ty + r[3] * u + r[4] * v).toFloat()
+        out[i + 2] = (depth.toDouble() * FOCAL_PER_HEIGHT * ch + r[6] * u + r[7] * v).toFloat()
     }
 
     /** Where a layer's middle lands, how much it is scaled there, and its turn as the camera sees it (degrees). */
