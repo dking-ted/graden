@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -113,6 +114,24 @@ fun MaskPage(vm: EditorViewModel) {
                     }
                     Image(overlay, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                     MaskCanvas(vm, Modifier.fillMaxSize())
+                    // The point just touched can be taken away right where it is.
+                    val pm = m
+                    val pi = vm.maskPoint
+                    if (pm != null && pm.kind == Mask.PATH && pi in 0 until pm.pts.size / 2 && pm.pts.size > 6) {
+                        val px = pm.pts[pi * 2] * boxW
+                        val py = pm.pts[pi * 2 + 1] * boxH
+                        val chipW = 100f
+                        Text(
+                            "Delete point", color = Palette.Danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                            modifier = Modifier
+                                .offset(
+                                    x = (px - chipW / 2f).coerceIn(0f, max(0f, boxW - chipW)).dp,
+                                    y = (if (py > 60f) py - 54f else py + 24f).coerceIn(0f, max(0f, boxH - 32f)).dp,
+                                )
+                                .clip(RoundedCornerShape(14.dp)).background(Color(0xE61C1D22)).border(1.dp, Palette.Danger, RoundedCornerShape(14.dp))
+                                .clickable { vm.maskDropPoint() }.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
                 }
             }
 
@@ -126,6 +145,9 @@ fun MaskPage(vm: EditorViewModel) {
                     AddTile("Rectangle", { ShapeGlyph(Mask.RECT) }) { vm.maskAdd(Mask.RECT) }
                     AddTile("Ellipse", { ShapeGlyph(Mask.ELLIPSE) }) { vm.maskAdd(Mask.ELLIPSE) }
                     AddTile("Free shape", { Icon(Lucide.Pencil, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { vm.maskAdd(Mask.PATH) }
+                    for ((preset, name) in listOf(PRESET_TRIANGLE to "Triangle", PRESET_DIAMOND to "Diamond", PRESET_SLICE to "Slice", PRESET_STAR to "Star")) {
+                        AddTile(name, { PolyGlyph(preset) }) { addPreset(vm, preset, name, aspect) }
+                    }
                 }
                 if (masks.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -172,6 +194,8 @@ fun MaskPage(vm: EditorViewModel) {
                     MaskSlider("Opacity", m.opacity * 100f, 0f, 100f, 100f) { v -> vm.maskEdit(sel) { it.copy(opacity = v / 100f) } }
                     if (m.kind == Mask.RECT) MaskSlider("Corners", m.corner * 100f, 0f, 100f, 0f) { v -> vm.maskEdit(sel) { it.copy(corner = v / 100f) } }
                     if (m.kind == Mask.PATH) {
+                        if (!vm.maskPen) Text("Tap a point to move or delete it. Tap a side to add a point.", color = Palette.TextDim, fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Seg(if (m.smooth) "Smooth curve" else "Straight sides", m.smooth, Modifier.weight(1f)) { vm.maskEdit(sel) { it.copy(smooth = !it.smooth) } }
                             if (!vm.maskPen) Seg("Add points", false, Modifier.weight(1f)) { vm.maskStartPen() }
@@ -324,7 +348,11 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
                 var hy = 0
                 var pt = -1
                 if (vm.maskPen && sel != null && sel.kind == Mask.PATH) {
+                    // Placing points, but a point already there is taken hold of rather than a new one put beside it.
                     hold = 5
+                    for (i in 0 until sel.pts.size / 2) {
+                        if (hold == 5 && hypot(p0.x - sel.pts[i * 2] * w, p0.y - sel.pts[i * 2 + 1] * h) < reach) { hold = 4; pt = i }
+                    }
                 } else {
                     if (sel != null) {
                         if (sel.kind == Mask.PATH) {
@@ -391,6 +419,8 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
                         else vm.maskEdit(idx) { it.copy(pts = it.pts + listOf(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))) }
                     } else if (hold == 4) {
                         vm.maskPoint = pt
+                        // While placing points, a tap on the first one closes the shape.
+                        if (vm.maskPen && pt == 0 && sel != null && sel.pts.size >= 6) vm.maskEndPen()
                     } else if (sel != null && sel.kind == Mask.PATH && (hold == 0 || hold == 1)) {
                         // A tap on a side of the shape puts a new point there.
                         val n = sel.pts.size / 2
@@ -449,8 +479,8 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
             for (j in 0 until m.pts.size / 2) {
                 val c = Offset(m.pts[j * 2] * w, m.pts[j * 2 + 1] * h)
                 val picked = j == vm.maskPoint
-                drawCircle(dark, 8.dp.toPx(), c)
-                drawCircle(if (picked) Color(0xFFF0872B) else Color.White, 6.dp.toPx(), c)
+                drawCircle(dark, (if (picked) 11 else 8).dp.toPx(), c)
+                drawCircle(if (picked) Color(0xFFF0872B) else Color.White, (if (picked) 8.5f else 6f).dp.toPx(), c)
             }
         } else {
             val ex = m.hw * w
@@ -468,5 +498,55 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
             drawCircle(dark, 9.dp.toPx(), knob)
             drawCircle(Color(0xFFF0872B), 7.dp.toPx(), knob)
         }
+    }
+}
+
+// ---- ready-made shapes -----------------------------------------------------------------------------------------------
+
+private const val PRESET_TRIANGLE = 0
+private const val PRESET_DIAMOND = 1
+private const val PRESET_SLICE = 2
+private const val PRESET_STAR = 3
+
+/** The corners of a ready-made shape, as x, y pairs about its middle in units of its size (an edge of about 1). */
+private fun presetUnit(preset: Int): List<Pair<Float, Float>> {
+    fun at(deg: Float, r: Float) = Pair(r * cos(Math.toRadians(deg.toDouble())).toFloat(), r * sin(Math.toRadians(deg.toDouble())).toFloat())
+    return when (preset) {
+        PRESET_TRIANGLE -> listOf(at(-90f, 1f), at(30f, 1f), at(150f, 1f))
+        PRESET_DIAMOND -> listOf(Pair(0f, -1f), Pair(0.8f, 0f), Pair(0f, 1f), Pair(-0.8f, 0f))
+        // A wedge like a slice of pizza: its point at the bottom, a curved top.
+        PRESET_SLICE -> listOf(Pair(0f, 0.6f)) + (0..10).map { k ->
+            val a = at(-140f + k * 10f, 1.3f)
+            Pair(a.first, 0.6f + a.second)
+        }
+        else -> (0 until 10).map { k -> at(-90f + k * 36f, if (k % 2 == 0) 1f else 0.42f) }
+    }
+}
+
+/** Puts a ready-made shape in the middle of the picture, as a free shape: its points can be moved, added, taken away. */
+private fun addPreset(vm: EditorViewModel, preset: Int, name: String, aspect: Float) {
+    val before = vm.maskDraft.size
+    vm.maskAdd(Mask.PATH)
+    // Nothing was added (too many masks): the chosen mask must not be changed instead.
+    if (vm.maskDraft.size == before) return
+    val s = 0.34f
+    val dx = if (aspect >= 1f) s / aspect else s
+    val dy = if (aspect >= 1f) s else s * aspect
+    val pts = presetUnit(preset).flatMap { (x, y) -> listOf(0.5f + x * dx, 0.5f + y * dy) }
+    vm.maskEdit(vm.maskSel) { it.copy(pts = pts, name = name) }
+    vm.maskEndPen()
+}
+
+@Composable
+private fun PolyGlyph(preset: Int) {
+    Canvas(Modifier.size(22.dp)) {
+        val path = androidx.compose.ui.graphics.Path()
+        presetUnit(preset).forEachIndexed { i, (x, y) ->
+            val px = size.width * (0.5f + x * 0.42f)
+            val py = size.height * (0.5f + y * 0.42f)
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        drawPath(path, Palette.Text, style = Stroke(1.5.dp.toPx()))
     }
 }
