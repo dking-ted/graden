@@ -7,12 +7,17 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Gradle itself also tries a failed download again, waiting longer each time.
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+          # Downloads are kept from one successful build to the next, so later builds ask the internet for very little.
+          cache: gradle
       - name: Install NDK and CMake
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -30,8 +35,23 @@ jobs:
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
-          set -o pipefail
-          ./gradlew assembleDebug --console=plain 2>&1 | tee build.log
+          # Up to four tries. Only a failed download (429 Too Many Requests, timeouts) is tried again, after a wait that
+          # grows each time; a real code error stops at once so its message is not buried.
+          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt"
+            set +e
+            ./gradlew assembleDebug --console=plain 2>&1 | tee build.log
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 4 ] && grep -qE "429|Too Many Requests|Could not GET|Could not HEAD|Read timed out|Connection reset|Connect timed out|Premature end of Content-Length" build.log; then
+              wait=$((attempt * 60))
+              echo "A download failed; waiting ${wait}s before trying again"
+              sleep "$wait"
+              continue
+            fi
+            exit "$code"
+          done
       - name: Show the errors on the summary page
         if: failure()
         run: |
@@ -45,4 +65,3 @@ jobs:
         with:
           name: graden-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          
