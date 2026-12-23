@@ -320,15 +320,16 @@ class ProxyBuilder(
         val settings = VideoEncoderSettings.Builder()
         if (scrub) settings.setBitrate((outW * outH * fps * 0.35f).toInt().coerceIn(200_000, 600_000)).setiFrameIntervalSeconds(0f)
         // Constant bitrate: left to itself the phone's encoder ignores a low target and spends about 1 Mbps anyway.
-        // The short keyframe interval costs some size; the bitrate is raised a little to keep the picture as clean.
+        // The short keyframe interval costs a good part of the bits, and dark, noisy footage needs many: at about one megabit
+        // the encoder turned shadows into visible blocks, so the edit proxy gets roughly twice that (about 2 Mbps at 540p).
         // Where the phone's H.264 encoder has no constant-bitrate mode (MediaTek's, for one), variable: asked for a mode
         // it does not have, it refuses the job outright.
-        else settings.setBitrate((outW * outH * fps * 0.062f).toInt().coerceIn(400_000, 1_400_000)).setiFrameIntervalSeconds(PLAY_KEYFRAME_S)
+        else settings.setBitrate((outW * outH * fps * 0.13f).toInt().coerceIn(900_000, 3_200_000)).setiFrameIntervalSeconds(PLAY_KEYFRAME_S)
             .setBitrateMode(if (cbrH264) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         val effects = ArrayList<androidx.media3.common.Effect>()
         if (a.fps > fps + 1f) effects += FrameDropEffect.createDefaultFrameDropEffect(fps)
         effects += Presentation.createForHeight(outH)
-        val videoBps = if (scrub) (outW * outH * fps * 0.35f).toLong().coerceIn(200_000, 600_000) else (outW * outH * fps * 0.062f).toLong().coerceIn(400_000, 1_400_000)
+        val videoBps = if (scrub) (outW * outH * fps * 0.35f).toLong().coerceIn(200_000, 600_000) else (outW * outH * fps * 0.13f).toLong().coerceIn(900_000, 3_200_000)
         expectedBytes = (videoBps + if (scrub || st.noAudio) 0 else 96_000) * a.durationUs / 8_000_000L
         val item = EditedMediaItem.Builder(MediaItem.fromUri(a.uri))
             .setRemoveAudio(scrub || st.noAudio)
@@ -425,7 +426,7 @@ class ProxyBuilder(
         /** Bumped whenever proxy settings change, so old files are rebuilt and removed. */
         const val REVISION = 3
         /** Revision of the play (edit) proxy, which has its own so the scrub proxies need not be rebuilt. */
-        const val PLAY_REVISION = 4
+        const val PLAY_REVISION = 5
         const val PLAY_KEYFRAME_S = 0.25f
     }
 }

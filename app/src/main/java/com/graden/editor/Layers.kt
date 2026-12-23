@@ -264,13 +264,15 @@ data class Qualifier(
     val useSat: Boolean = false, val satLo: Float = 0.1f, val satHi: Float = 1f,
     val useLum: Boolean = false, val lumLo: Float = 0.05f, val lumHi: Float = 0.95f,
     val softness: Float = 0.06f, val invert: Boolean = false,
+    /** How far the picture is averaged before it is qualified, 0..1: compression blocks and noise then do not make the selection blocky. */
+    val smooth: Float = 0.35f,
 ) {
     fun toJson() = JSONObject().put("uh", useHue).put("hc", hueCentre.toDouble()).put("hw", hueWidth.toDouble()).put("us", useSat).put("sl", satLo.toDouble())
-        .put("sh", satHi.toDouble()).put("ul", useLum).put("ll", lumLo.toDouble()).put("lh", lumHi.toDouble()).put("sf", softness.toDouble()).put("iv", invert)
+        .put("sh", satHi.toDouble()).put("ul", useLum).put("ll", lumLo.toDouble()).put("lh", lumHi.toDouble()).put("sf", softness.toDouble()).put("iv", invert).put("bl", smooth.toDouble())
     companion object {
         fun fromJson(o: JSONObject?) = if (o == null) Qualifier() else Qualifier(
             o.optBoolean("uh", true), o.f("hc", 0.07f), o.f("hw", 0.08f), o.optBoolean("us"), o.f("sl", 0.1f), o.f("sh", 1f),
-            o.optBoolean("ul"), o.f("ll", 0.05f), o.f("lh", 0.95f), o.f("sf", 0.06f), o.optBoolean("iv"),
+            o.optBoolean("ul"), o.f("ll", 0.05f), o.f("lh", 0.95f), o.f("sf", 0.06f), o.optBoolean("iv"), o.f("bl", 0.35f),
         )
     }
 }
@@ -496,7 +498,7 @@ object LayerPack {
             v(at + 3, w.type.toFloat(), w.cx, w.cy, if (w.invert) 1f else 0f)
             v(at + 4, w.w, w.h, w.angle * (PI.toFloat() / 180f), w.softness)
             v(at + 5, s.exposure, s.contrast, s.saturation, s.hueShift)
-            v(at + 6, s.temp / 2000f, s.tint / 100f, 1f, s.mix)
+            v(at + 6, s.temp / 2000f, s.tint / 100f, 1f + (if (s.qualify) q.smooth.coerceIn(0f, 1f) else 0f), s.mix)
         }
         val f = g.film
         if (f.active) {
