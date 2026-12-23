@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fetches the OpenCV 4.10.0 Android SDK (Apache-2.0) and keeps what the visual gyro links: headers and the static
-# core, imgproc and video libraries (plus their 3rdparty helpers) for every ABI, in app/src/main/cpp/third_party/opencv.
+# Fetches the OpenCV 4.10.0 Android SDK (Apache-2.0) and keeps what the visual gyro and the camera tracker link: headers and
+# the static core, imgproc, video, calib3d, features2d and flann libraries (plus their 3rdparty helpers) for every ABI, in app/src/main/cpp/third_party/opencv.
 set -e
 cd "$(dirname "$0")/.."
 O=app/src/main/cpp/third_party/opencv
@@ -13,7 +13,7 @@ rm -rf "$O"; mkdir -p "$O/lib"
 cp -R "$X/sdk/native/jni/include" "$O/"; cp "$X/LICENSE" "$O/"
 for a in arm64-v8a armeabi-v7a; do
   mkdir -p "$O/lib/$a"
-  cp "$X/sdk/native/staticlibs/$a/"libopencv_core.a "$X/sdk/native/staticlibs/$a/"libopencv_imgproc.a "$X/sdk/native/staticlibs/$a/"libopencv_video.a "$O/lib/$a/"
+  cp "$X/sdk/native/staticlibs/$a/"libopencv_core.a "$X/sdk/native/staticlibs/$a/"libopencv_imgproc.a "$X/sdk/native/staticlibs/$a/"libopencv_video.a "$X/sdk/native/staticlibs/$a/"libopencv_calib3d.a "$X/sdk/native/staticlibs/$a/"libopencv_features2d.a "$X/sdk/native/staticlibs/$a/"libopencv_flann.a "$O/lib/$a/"
   for l in libtegra_hal libtbb libcpufeatures libittnotify; do [ -f "$X/sdk/native/3rdparty/libs/$a/$l.a" ] && cp "$X/sdk/native/3rdparty/libs/$a/$l.a" "$O/lib/$a/"; done
 done
 rm -rf "$T"
