@@ -217,11 +217,15 @@ private fun ShapesTab(vm: EditorViewModel, fx: KeyFx) {
         KeyPgAction(Lucide.Crop, "Box", modifier = Modifier.weight(1f)) { vm.addShape(MaskShape.RECT) }
         KeyPgAction(Lucide.Pencil, "Pen", modifier = Modifier.weight(1f)) { vm.addShape(MaskShape.PATH); vm.keyAddPoints = false }
     }
+    // A space of its own for the ready-made shapes: splits, triangle, star, heart and more.
+    var library by remember { mutableStateOf(false) }
+    KeyPgAction(Lucide.Plus, if (library) "Hide shape library" else "Shape library: split, star, heart...", on = library, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { library = !library }
+    if (library) ShapeLibraryPanel(onPick = { e -> vm.addShapePoints(e.points(vm.keyAspect())) })
     if (fx.shapes.isEmpty()) { KeyPgNote("Add a shape, then drag it on the picture. Shapes add to each other, cut out of each other, or overlap."); return }
     val i = vm.keyShape.coerceIn(0, fx.shapes.size - 1)
     val sh = fx.shapes[i]
     KeyPgHead("Shape")
-    KeyPgSeg(fx.shapes.mapIndexed { j, s -> "${j + 1} " + when (s.kind) { MaskShape.ELLIPSE -> "Ellipse"; MaskShape.RECT -> "Box"; else -> "Pen" } }, i) { vm.keyShape = it }
+    KeyPgSeg(fx.shapes.mapIndexed { j, s -> "${j + 1} " + when (s.kind) { MaskShape.ELLIPSE -> "Ellipse"; MaskShape.RECT -> "Box"; else -> "Shape" } }, i) { vm.keyShape = it }
     Box(Modifier.padding(top = 8.dp)) { KeyPgSeg(listOf("Add", "Subtract", "Overlap"), sh.mode) { m -> vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(mode = m) else s }) } } }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KeyPgAction(Lucide.Eye, "Invert", on = sh.invert, modifier = Modifier.weight(1f)) { vm.gradeStart(); vm.setShape(i) { it.copy(invert = !it.invert) }; vm.gradeEnd() }

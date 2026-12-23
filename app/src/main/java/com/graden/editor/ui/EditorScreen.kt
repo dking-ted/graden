@@ -316,6 +316,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     Page.COLOR -> ColorTopBar(vm)
                     Page.STAB -> StabTopBar(vm)
                     Page.CINEMA -> CinemaTopBar(vm)
+                    Page.KEY -> KeyTopBar(vm)
                     Page.SOUND -> SoundTopBar(vm)
                     Page.EDIT -> HostBar(vm, soon, onClose = { vm.closeProject() }, onSettings = { settingsOpen = true })
                 }
@@ -326,6 +327,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 Page.COLOR -> ColorBody(vm, Modifier.weight(1f))
                 Page.STAB -> StabBody(vm, Modifier.weight(1f))
                 Page.CINEMA -> CinemaBody(vm, Modifier.weight(1f))
+                Page.KEY -> KeyBody(vm, Modifier.weight(1f))
                 Page.SOUND -> SoundBody(vm, soon, Modifier.fillMaxWidth().weight(1f))
                 Page.EDIT -> EditBody(vm, soon) { timelineBounds = it }
             }
@@ -361,7 +363,7 @@ fun EditorScreen(vm: EditorViewModel) {
             SideEffect { vm.timelineCompact = w > h }
             SideEffect {
                 val modes = nowPage != Page.EDIT
-                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA
+                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA || nowPage == Page.KEY
                 mediaDocked = (shape == EditorLayout.STUDIO && !pages) || ((shape == EditorLayout.SIDE || shape == EditorLayout.TALL) && !modes)
             }
             LaunchedEffect(shape) { android.util.Log.i("GradenLayout", "$shape ${w.value.toInt()}x${h.value.toInt()} dp") }
@@ -380,7 +382,7 @@ fun EditorScreen(vm: EditorViewModel) {
             androidx.compose.runtime.CompositionLocalProvider(LocalPage provides page, LocalPageScope provides this, LocalPreviewStage provides stage) {
             val modes = page != Page.EDIT
             // Stabilize and Cinema bring their own page; Color opens in the tablet layout's side panel instead.
-            val pages = page == Page.STAB || page == Page.CINEMA
+            val pages = page == Page.STAB || page == Page.CINEMA || page == Page.KEY
             when (shape) {
                 // Upright phones and tablets: rounded cards on a darker ground, so the picture, the timeline and the
                 // tools (or an open page) each read as their own part.
@@ -571,6 +573,7 @@ fun EditorScreen(vm: EditorViewModel) {
         CopyPartsSheet(vm)
         FullPage(vm.trimSession != null) { TrimPage(vm) }
         FullPage(vm.cropSession != null) { CropPage(vm, soon) }
+        FullPage(vm.maskSession != null) { MaskPage(vm) }
         Panel { FullPage(vm.exportOpen) { ExportScreen(vm) } }
         Panel { CaptionSheet(vm) }
         CaptionEditDialog(vm)
@@ -1057,6 +1060,8 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 it.setLook(vm.gradeFor(top), topAspect, vm.meta.scaling == "Fill", vm.cmFor(top, native = true), vm.layersFor(top))
                 it.setStab(vm.stabFor(top)) { _ -> vm.stabStillUs(top) }
                 it.cinema = vm.cinemaFor(top)
+                it.keying = vm.keyFor(top)
+                it.setMask(vm.maskFor(top))
             },
         )
         // Proxy scrub frame, drawn over the players only while scrubbing or trimming.
@@ -1095,6 +1100,8 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 // The scrub decoder stamps each frame with its own time.
                 it.setStab(vm.stabFor(sc)) { ns -> ns / 1000L }
                 it.cinema = vm.cinemaFor(sc)
+                it.keying = vm.keyFor(sc)
+                it.setMask(vm.maskFor(sc))
             },
         )
         // Texts over the top picture, drawn as the export draws them (same size against the frame).
@@ -1103,7 +1110,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         val scopeKey by remember { derivedStateOf { vm.scopeKey() } }
         SideEffect { GradeGl.scopeTag = scopeKey }
         // Touching the canvas: select, move, resize, turn and crop pictures. Not while grading.
-        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && !vm.trackOpen && vm.soundClipId == null) CanvasOverlay(vm)
+        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && !vm.trackOpen && !vm.keyOpen && vm.soundClipId == null) CanvasOverlay(vm)
     }
         // Details of the picture on screen: opened from the "i" in the top bar; nothing sits on the canvas otherwise.
         val infoOpen = vm.infoOpen
@@ -1201,6 +1208,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         if (vm.colorOpen && vm.secondaryOverlay) SecondaryOverlay(vm)
         if (vm.cinemaOpen) { CinemaOverlay(vm); CinemaPeek(vm) }
         if (vm.trackOpen) TrackerOverlay(vm)
+        if (vm.keyOpen) KeyOverlay(vm)
     }
 }
 
@@ -1488,6 +1496,8 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         val clipNow = shownClip
                         it.setStab(vm.stabFor(clipNow)) { ns -> lp.frameForStamp(k, ns) ?: vm.stabStillUs(clipNow) }
                         it.cinema = vm.cinemaFor(clipNow)
+                        it.keying = vm.keyFor(clipNow)
+                        it.setMask(vm.maskFor(clipNow))
                     },
                 )
             }
@@ -1525,6 +1535,8 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                     it.setDetail(zoomOf(here, centre), restAsset?.width ?: 0, shownFracOf(restAspect, (vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)), vm.meta.scaling == "Fill"))
                     it.setStab(vm.stabFor(here)) { _ -> vm.stabStillUs(here) }
                     it.cinema = vm.cinemaFor(here)
+                    it.keying = vm.keyFor(here)
+                    it.setMask(vm.maskFor(here))
                 },
             )
         }
@@ -2223,6 +2235,7 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         }
         if (vm.copiedGrade != null) Tool(Lucide.Palette, vm.copiedParts?.let { "Paste ${it.size}" } ?: "Paste grade", width = 64.dp) { vm.pasteGrade() }
         Tool(Lucide.Crop, "Crop") { vm.openCrop() }
+        Tool(Lucide.Circle, "Mask", tinted = true) { vm.openMask() }
         Tool(Lucide.Blend, "Blend", tinted = true) { vm.openBlend() }
         Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         if (video) Tool(Lucide.Stabilize, "Stabilize", tinted = true) { vm.openStab() }
@@ -2230,6 +2243,7 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         if (video) Tool(Lucide.Pause, if (vm.stillBusy) "Freezing…" else "Freeze", enabled = !vm.stillBusy) { vm.freezeFrame() }
         if (video) Tool(Lucide.Aperture, "Cinema DOF", tinted = true, width = 70.dp) { vm.openCinema() }
         if (video) Tool(Lucide.Activity, "Track camera", tinted = true, width = 70.dp) { vm.openTracker() }
+        if (picture) Tool(Lucide.Wand, "Key & Mask", tinted = true, width = 72.dp) { vm.openKey() }
         Tool(Lucide.AnimIn, "Animation", width = 64.dp) { vm.selectedClipId?.let { vm.openFx(it, EditorViewModel.FxSlot.IN) } }
     }
     if (sound) Tool(Lucide.AudioLines, "Sound", tinted = true) { vm.openSound() }

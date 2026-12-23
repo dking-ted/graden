@@ -80,6 +80,7 @@ fun MaskPage(vm: EditorViewModel) {
     val aspect = a.width.toFloat() / a.height.coerceAtLeast(1)
     val side = sidewaysPhone()
     var matteView by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf(false) }
     val masks = vm.maskDraft
     val sel = vm.maskSel
     val m = masks.getOrNull(sel)
@@ -145,10 +146,9 @@ fun MaskPage(vm: EditorViewModel) {
                     AddTile("Rectangle", { ShapeGlyph(Mask.RECT) }) { vm.maskAdd(Mask.RECT) }
                     AddTile("Ellipse", { ShapeGlyph(Mask.ELLIPSE) }) { vm.maskAdd(Mask.ELLIPSE) }
                     AddTile("Free shape", { Icon(Lucide.Pencil, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { vm.maskAdd(Mask.PATH) }
-                    for ((preset, name) in listOf(PRESET_TRIANGLE to "Triangle", PRESET_DIAMOND to "Diamond", PRESET_SLICE to "Slice", PRESET_STAR to "Star")) {
-                        AddTile(name, { PolyGlyph(preset) }) { addPreset(vm, preset, name, aspect) }
-                    }
+                    AddTile(if (library) "Hide shapes" else "More shapes", { Icon(Lucide.Plus, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { library = !library }
                 }
+                if (library) ShapeLibraryPanel(onPick = { e -> addLibShape(vm, e, aspect); library = false }, modifier = Modifier.padding(horizontal = 14.dp))
                 if (masks.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -503,50 +503,12 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
 
 // ---- ready-made shapes -----------------------------------------------------------------------------------------------
 
-private const val PRESET_TRIANGLE = 0
-private const val PRESET_DIAMOND = 1
-private const val PRESET_SLICE = 2
-private const val PRESET_STAR = 3
-
-/** The corners of a ready-made shape, as x, y pairs about its middle in units of its size (an edge of about 1). */
-private fun presetUnit(preset: Int): List<Pair<Float, Float>> {
-    fun at(deg: Float, r: Float) = Pair(r * cos(Math.toRadians(deg.toDouble())).toFloat(), r * sin(Math.toRadians(deg.toDouble())).toFloat())
-    return when (preset) {
-        PRESET_TRIANGLE -> listOf(at(-90f, 1f), at(30f, 1f), at(150f, 1f))
-        PRESET_DIAMOND -> listOf(Pair(0f, -1f), Pair(0.8f, 0f), Pair(0f, 1f), Pair(-0.8f, 0f))
-        // A wedge like a slice of pizza: its point at the bottom, a curved top.
-        PRESET_SLICE -> listOf(Pair(0f, 0.6f)) + (0..10).map { k ->
-            val a = at(-140f + k * 10f, 1.3f)
-            Pair(a.first, 0.6f + a.second)
-        }
-        else -> (0 until 10).map { k -> at(-90f + k * 36f, if (k % 2 == 0) 1f else 0.42f) }
-    }
-}
-
-/** Puts a ready-made shape in the middle of the picture, as a free shape: its points can be moved, added, taken away. */
-private fun addPreset(vm: EditorViewModel, preset: Int, name: String, aspect: Float) {
+/** Puts a library shape in the picture, as a free shape: its points can be moved, added, taken away. */
+private fun addLibShape(vm: EditorViewModel, e: com.graden.editor.ShapeLib.Entry, aspect: Float) {
     val before = vm.maskDraft.size
     vm.maskAdd(Mask.PATH)
     // Nothing was added (too many masks): the chosen mask must not be changed instead.
     if (vm.maskDraft.size == before) return
-    val s = 0.34f
-    val dx = if (aspect >= 1f) s / aspect else s
-    val dy = if (aspect >= 1f) s else s * aspect
-    val pts = presetUnit(preset).flatMap { (x, y) -> listOf(0.5f + x * dx, 0.5f + y * dy) }
-    vm.maskEdit(vm.maskSel) { it.copy(pts = pts, name = name) }
+    vm.maskEdit(vm.maskSel) { it.copy(pts = e.points(aspect), name = e.name) }
     vm.maskEndPen()
-}
-
-@Composable
-private fun PolyGlyph(preset: Int) {
-    Canvas(Modifier.size(22.dp)) {
-        val path = androidx.compose.ui.graphics.Path()
-        presetUnit(preset).forEachIndexed { i, (x, y) ->
-            val px = size.width * (0.5f + x * 0.42f)
-            val py = size.height * (0.5f + y * 0.42f)
-            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-        }
-        path.close()
-        drawPath(path, Palette.Text, style = Stroke(1.5.dp.toPx()))
-    }
 }
