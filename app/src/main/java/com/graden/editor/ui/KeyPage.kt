@@ -169,7 +169,7 @@ fun KeyBody(vm: EditorViewModel, modifier: Modifier) {
         Box(Modifier.padding(horizontal = 8.dp).padding(top = 6.dp)) { ColorTimeline(vm, 78.dp) }
         ColorTransport(vm)
         vm.matteProgress?.let { KeyPgWorking(vm, it) }
-        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { KeyPgSeg(listOf("Key", "Magic mask"), if (vm.keyTool == 2) 1 else 0) { vm.keyTool = if (it == 1) 2 else 0; vm.keyPickArmed = false } }
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { KeyPgSeg(listOf("Key", "Shapes", "Magic mask"), vm.keyTool) { vm.keyTool = it; vm.keyPickArmed = false } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 16.dp)) {
             when (vm.keyTool) {
                 0 -> KeyTab(vm, fx.chroma)
@@ -250,7 +250,10 @@ private fun ShapesTab(vm: EditorViewModel, fx: KeyFx) {
             vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(keys = s.keys.filter { abs(it.us - us) > 30_000L }) else s }) }
         }
     }
-    KeyPgNote(if (sh.keys.isEmpty()) "Add a key, then move the playhead and drag the shape: it follows along." else "${sh.keys.size} key(s). Drag the shape at another time to add a key there.")
+    KeyPgAction(Lucide.Wand, if (vm.matteProgress != null) "Working..." else "Track from here", enabled = vm.matteProgress == null && vm.keyTarget?.clip?.let { vm.assets[it.assetId]?.isImage } != true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { vm.trackShape(i) }
+    KeyPgNote("Put the shape on the thing to follow, then Track: it follows forwards and backwards from here.")
+    vm.matteNote?.let { KeyPgNote(it, KeyPgGold) }
+    KeyPgNote(if (sh.keys.isEmpty()) "Or add a key by hand, move the playhead and drag the shape." else if (sh.tracked) "Followed on ${sh.keys.size} frames. Drag the shape at any frame to correct it there." else "${sh.keys.size} key(s). Drag the shape at another time to add a key there.")
     if (sh.keys.isNotEmpty()) KeyPgAction(Lucide.RotateCcw, "Clear keys", modifier = Modifier.fillMaxWidth()) {
         vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(keys = emptyList()) else s }) }
     }
@@ -313,8 +316,34 @@ private fun keyFit(w: Float, h: Float, aspect: Float): FloatArray {
 private enum class KeyPgGrab { NONE, BODY, RIGHT, DOWN, TURN, CORNER }
 
 /** A shape as edited at the playhead: a shape with no keys changes itself, a keyed one gets a key here. */
-private fun keyedEdit(base: MaskShape, e: MaskShape, us: Long): MaskShape {
+private fun keyedEdit(base: MaskShape, e: MaskShape, us: Long, aspect: Float): MaskShape {
     if (base.keys.isEmpty()) return e.copy(keys = emptyList())
+    if (base.tracked) {
+        // A fix on a followed shape is eased into the frames around it, so it does not jump for one frame.
+        val d = base.at(us, aspect)
+        fun mid(s: MaskShape): Pair<Float, Float> {
+            if (s.kind != MaskShape.PATH) return s.cx to s.cy
+            var mx = 0f; var my = 0f
+            val n = max(1, s.corners)
+            for (j in 0 until s.corners) { mx += s.points[j * 2]; my += s.points[j * 2 + 1] }
+            return mx / n to my / n
+        }
+        val (ex, ey) = mid(e); val (dx0, dy0) = mid(d)
+        val ddx = ex - dx0; val ddy = ey - dy0
+        val sc = if (base.kind != MaskShape.PATH && d.rx > 1e-4f) e.rx / d.rx else 1f
+        val dr = if (base.kind != MaskShape.PATH) e.angle - d.angle else 0f
+        val span = 330_000L
+        val here = base.keyAt(us)
+        val moved = base.keys.map { k ->
+            val gap = abs(k.us - us)
+            if (gap >= span) k else {
+                val w = (0.5 * (1.0 + cos(PI * gap / span))).toFloat()
+                k.copy(dx = k.dx + ddx * w, dy = k.dy + ddy * w, scale = k.scale * (1f + (sc - 1f) * w), rot = k.rot + dr * w)
+            }
+        }.filter { abs(it.us - us) > 12_000L }
+        val mine = here.copy(us = us, dx = here.dx + ddx, dy = here.dy + ddy, scale = here.scale * sc, rot = here.rot + dr)
+        return base.copy(keys = (moved + mine).sortedBy { it.us })
+    }
     val k: ShapeKey = if (base.kind != MaskShape.PATH) {
         ShapeKey(us, e.cx - base.cx, e.cy - base.cy, if (base.rx > 1e-4f) e.rx / base.rx else 1f, e.angle - base.angle, e.feather)
     } else {
@@ -476,7 +505,7 @@ fun KeyOverlay(vm: EditorViewModel) {
                             KeyPgGrab.NONE -> {}
                         }
                         cur = e
-                        val out = keyedEdit(base, e, usNow)
+                        val out = keyedEdit(base, e, usNow, aspectNow)
                         v.setShape(idx) { _ -> out }
                     }
                 }
