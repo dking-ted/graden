@@ -280,6 +280,21 @@ private fun AnalyseTab(vm: EditorViewModel, done: Boolean) {
     val rates = listOf(12, 20, 60)
     Seg(listOf("Fast", "Balanced", "Every frame"), rates.indexOf(vm.cinemaFps)) { vm.cinemaFps = rates[it] }
     Text(if (vm.cinemaFps >= 60) "Analyses every frame: slowest, smoothest" else "Up to ${vm.cinemaFps} frames a second are analysed; the rest follow the nearest one", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
+    val phone = androidx.compose.ui.platform.LocalContext.current
+    var tier by remember { mutableStateOf(com.graden.editor.cinema.Tier.mode(phone)) }
+    Spacer(Modifier.height(12.dp))
+    Head("Phone mode")
+    Seg(listOf("Auto", "Light", "Fast", "Turbo", "Full"), tier) { tier = it; com.graden.editor.cinema.Tier.setMode(phone, it) }
+    Text(
+        when (com.graden.editor.cinema.Tier.level(phone)) {
+            com.graden.editor.cinema.Tier.LIGHT -> "Light: up to 12 frames a second at 960px. The best picture on a weak phone, and the slowest."
+            com.graden.editor.cinema.Tier.FAST -> "Fast: up to 8 frames a second at 960px, and steady shots reuse depth between frames. Should be a few times quicker than Light."
+            com.graden.editor.cinema.Tier.TURBO -> "Turbo: up to 5 frames a second, with depth reused more. The quickest; quick movement can look softer."
+            else -> "Full: the Speed and size above, as set. Best on a fast phone."
+        },
+        color = Pro.Faint, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp, start = 2.dp),
+    )
+    Text("The lower of Phone mode and Speed applies. Changes take effect from the next analysis.", color = Pro.Faint, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 3.dp, start = 2.dp))
     Text(if (CinemaModels.hexagon == null) "This phone has no supported NPU, so analysis runs on the CPU and takes longer" else "Runs once per file on this phone's NPU", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp, start = 2.dp))
     if (!vm.cinemaInstalled) Text("First use downloads the engine, about ${CinemaModels.downloadMb} MB", color = Pro.Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp, start = 2.dp))
     Spacer(Modifier.height(14.dp))

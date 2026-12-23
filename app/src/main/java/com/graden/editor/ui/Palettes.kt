@@ -380,6 +380,7 @@ internal fun SecondariesPanel(vm: EditorViewModel) {
                 RangeSlider("Luminance", q.lumLo, q.lumHi, q.softness, Brush.horizontalGradient(listOf(Color.Black, Color.White)),
                     { vm.gradeStart() }, { a, b -> vm.setGrade(upd { it.copy(qualifier = it.qualifier.copy(lumLo = a, lumHi = b)) }) }, { vm.gradeEnd() }, enabled = q.useLum)
                 ProSlider(vm, P("Softness", 0.005f, 0.3f, 0.06f, "%.3f", { g -> g.secondaries.getOrNull(i)?.qualifier?.softness ?: 0.06f }) { g, v -> upd { it.copy(qualifier = it.qualifier.copy(softness = v)) }(g) })
+                ProSlider(vm, P("Smooth", 0f, 1f, 0.35f, "%.2f", { g -> g.secondaries.getOrNull(i)?.qualifier?.smooth ?: 0.35f }) { g, v -> upd { it.copy(qualifier = it.qualifier.copy(smooth = v)) }(g) })
             }
             val w = s.window
             SectionCard("Window", "Drag on the picture to move it, pinch to size, twist to turn", w.type != Window.NONE, onReset = { vm.gradeOnce(upd { it.copy(window = Window()) }) }) {

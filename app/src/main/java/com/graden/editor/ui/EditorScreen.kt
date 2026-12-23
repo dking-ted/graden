@@ -404,7 +404,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         SplitGrip(hPx, share, 0.3f, 0.75f, usual) { if (!docked) phoneShare = it }
                         Column(Modifier.fillMaxWidth().weight(now).pageMotion(Edge.UNDER), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Column(Modifier.fillMaxWidth().weight(1f).pane()) { EditBody(vm, soon, tools = false) { timelineBounds = it } }
-                            AnimatedVisibility(vm.selection != Selection.NONE && !docked, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
+                            AnimatedVisibility(!docked, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
                                 Box(Modifier.fillMaxWidth().pane()) { Tools(vm, soon) }
                             }
                         }
@@ -571,7 +571,6 @@ fun EditorScreen(vm: EditorViewModel) {
         CopyPartsSheet(vm)
         FullPage(vm.trimSession != null) { TrimPage(vm) }
         FullPage(vm.cropSession != null) { CropPage(vm, soon) }
-        FullPage(vm.maskSession != null) { MaskPage(vm) }
         Panel { FullPage(vm.exportOpen) { ExportScreen(vm) } }
         Panel { CaptionSheet(vm) }
         CaptionEditDialog(vm)
@@ -809,8 +808,8 @@ private fun ColumnScope.EditBody(vm: EditorViewModel, soon: (String) -> Unit, to
             color = Palette.TextDim, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center),
         )
     }
-    // One panel only, and only while something is selected: its tools are the ones that make sense for it.
-    AnimatedVisibility(tools && vm.selection != Selection.NONE, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
+    // One panel only: the tools that make sense for what is selected, and Add text and Record when nothing is.
+    AnimatedVisibility(tools, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
         Tools(vm, soon)
     }
 }
@@ -894,8 +893,8 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
     com.graden.editor.RecomposeProbe.hit("HostBar")
     BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp, end = 6.dp)) {
     // The buttons draw together a little on a narrow bar, to leave room for the name.
-    val slot = ((maxWidth - 132.dp) / 8).coerceIn(28.dp, 38.dp)
-    val named = maxWidth - slot * 8 >= 129.dp
+    val slot = ((maxWidth - 132.dp) / 6).coerceIn(28.dp, 38.dp)
+    val named = maxWidth - slot * 6 >= 129.dp
     androidx.compose.runtime.CompositionLocalProvider(LocalBarSlot provides slot) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         // Back to the projects: the arrow with the app's mark and name, one key. (The project's own name is in the "i" panel.)
@@ -924,9 +923,6 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
             val busy = vm.importQueue.any { !it.failed } || vm.assets.values.any { !vm.statusOf(it).ready }
             if (busy) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(6.dp).clip(CircleShape).background(Palette.Accent))
         }
-        // Text: adds a heading at the playhead and opens it for editing (the media box's Text section has the other styles).
-        BarIcon(Lucide.TypeT, "Add text") { vm.pause(); vm.addText(com.graden.editor.TextPresets.QUICK[0].cap) }
-        VoiceButton(vm)
         BarIcon(Lucide.Captions, "Auto captions", tint = if (vm.captionRun != null) Palette.Accent else Palette.Text) { vm.pause(); vm.openCaptions(null) }
         BarIcon(Lucide.Info, "Project and clip details", tint = if (vm.infoOpen) Palette.Accent else Palette.Text) { vm.infoOpen = !vm.infoOpen }
         SaveButton(vm)
@@ -937,34 +933,31 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
 }
 
 /**
- * Voice-over: records the microphone while the timeline plays from the playhead; tap again to stop, and the recording
- * lands on its own audio lane. A headset keeps the picture's sound out of it.
+ * Voice-over, as a tile in the tools strip: records the microphone while the timeline plays from the playhead; tap again
+ * to stop, and the recording lands on its own audio lane. A headset keeps the picture's sound out of it.
  */
 @Composable
-private fun VoiceButton(vm: EditorViewModel) {
+private fun RecordTool(vm: EditorViewModel) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.startVoice() else vm.say("Allow the microphone to record a voice-over")
     }
-    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "rec")
-    val a by pulse.animateFloat(
-        1f, 0.35f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "recAlpha",
-    )
     val on = vm.voiceRecording
-    Box(
-        Modifier.size(LocalBarSlot.current, 38.dp).clip(CircleShape).clickable {
+    // The tile pulses only while recording.
+    val pulseAlpha = if (on) {
+        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "rec")
+        pulse.animateFloat(
+            1f, 0.35f,
+            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "recAlpha",
+        ).value
+    } else 1f
+    val secs = vm.voiceElapsedMs / 1000
+    Box(Modifier.graphicsLayer { alpha = pulseAlpha }) {
+        Tool(Lucide.Mic, if (on) "Stop %d:%02d".format(secs / 60, secs % 60) else "Record", color = if (on) Palette.Danger else Soft, width = if (on) 66.dp else 54.dp) {
             if (on) vm.stopVoice()
             else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startVoice()
             else ask.launch(android.Manifest.permission.RECORD_AUDIO)
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Lucide.Mic, if (on) "Stop voice-over" else "Record a voice-over", tint = if (on) Palette.Danger else Palette.Text, modifier = Modifier.size(19.dp).graphicsLayer { alpha = if (on) a else 1f })
-        if (on) {
-            val s = vm.voiceElapsedMs / 1000
-            Text("%d:%02d".format(s / 60, s % 60), color = Palette.Danger, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -1058,7 +1051,6 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 it.setLook(vm.gradeFor(top), topAspect, vm.meta.scaling == "Fill", vm.cmFor(top, native = true), vm.layersFor(top))
                 it.setStab(vm.stabFor(top)) { _ -> vm.stabStillUs(top) }
                 it.cinema = vm.cinemaFor(top)
-                it.setMask(vm.maskFor(top))
             },
         )
         // Proxy scrub frame, drawn over the players only while scrubbing or trimming.
@@ -1097,7 +1089,6 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 // The scrub decoder stamps each frame with its own time.
                 it.setStab(vm.stabFor(sc)) { ns -> ns / 1000L }
                 it.cinema = vm.cinemaFor(sc)
-                it.setMask(vm.maskFor(sc))
             },
         )
         // Texts over the top picture, drawn as the export draws them (same size against the frame).
@@ -1486,7 +1477,6 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         val clipNow = shownClip
                         it.setStab(vm.stabFor(clipNow)) { ns -> lp.frameForStamp(k, ns) ?: vm.stabStillUs(clipNow) }
                         it.cinema = vm.cinemaFor(clipNow)
-                        it.setMask(vm.maskFor(clipNow))
                     },
                 )
             }
@@ -1524,7 +1514,6 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                     it.setDetail(zoomOf(here, centre), restAsset?.width ?: 0, shownFracOf(restAspect, (vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)), vm.meta.scaling == "Fill"))
                     it.setStab(vm.stabFor(here)) { _ -> vm.stabStillUs(here) }
                     it.cinema = vm.cinemaFor(here)
-                    it.setMask(vm.maskFor(here))
                 },
             )
         }
@@ -1833,8 +1822,8 @@ private fun ToolPanel(vm: EditorViewModel, soon: (String) -> Unit, modifier: Mod
                 }
             }
         }
-        if (vm.selection != Selection.NONE) Tools(vm, soon, panel = true)
-        else {
+        Tools(vm, soon, panel = true)
+        if (vm.selection == Selection.NONE) {
             Text("Tap a clip on the timeline for its tools.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             Box(
                 Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1F15))
@@ -1853,7 +1842,7 @@ private fun ToolPanel(vm: EditorViewModel, soon: (String) -> Unit, modifier: Mod
 private fun Toolbar(vm: EditorViewModel, soon: (String) -> Unit, tools: Boolean, compact: Boolean = false) {
     Column(Modifier.fillMaxWidth().background(Ground)) {
         // No side panel: the clip's tools get their own strip, the full width, as on a phone.
-        if (tools && vm.selection != Selection.NONE) Tools(vm, soon)
+        if (tools) Tools(vm, soon)
         // Every playback button is always there, at any width: the controls scale to the room the bar has, and the
         // status pills (HDR, source, proxy) only come in where there is room to spare beside them.
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
@@ -2190,6 +2179,11 @@ private fun Wrap(modifier: Modifier, gapX: androidx.compose.ui.unit.Dp, gapY: an
 @Composable
 private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
     val kind = vm.selection
+    // These two come first whatever is selected: adding a text (a heading at the playhead, opened for editing; the media
+    // box's Text section has the other styles) and recording a voice-over need no clip.
+    Tool(Lucide.TypeT, "Add text", width = 60.dp) { vm.pause(); vm.addText(com.graden.editor.TextPresets.QUICK[0].cap) }
+    RecordTool(vm)
+    if (kind == Selection.NONE) return
     val video = kind == Selection.VIDEO || kind == Selection.SILENT_VIDEO
     val picture = video || kind == Selection.PICTURE
     val sound = kind == Selection.AUDIO || kind == Selection.VIDEO
@@ -2223,7 +2217,6 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         }
         if (vm.copiedGrade != null) Tool(Lucide.Palette, vm.copiedParts?.let { "Paste ${it.size}" } ?: "Paste grade", width = 64.dp) { vm.pasteGrade() }
         Tool(Lucide.Crop, "Crop") { vm.openCrop() }
-        Tool(Lucide.Circle, "Mask", tinted = true) { vm.openMask() }
         Tool(Lucide.Blend, "Blend", tinted = true) { vm.openBlend() }
         Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         if (video) Tool(Lucide.Stabilize, "Stabilize", tinted = true) { vm.openStab() }
