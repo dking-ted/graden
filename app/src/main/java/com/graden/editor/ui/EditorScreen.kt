@@ -316,6 +316,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     Page.COLOR -> ColorTopBar(vm)
                     Page.STAB -> StabTopBar(vm)
                     Page.CINEMA -> CinemaTopBar(vm)
+                    Page.KEY -> KeyTopBar(vm)
                     Page.SOUND -> SoundTopBar(vm)
                     Page.EDIT -> HostBar(vm, soon, onClose = { vm.closeProject() }, onSettings = { settingsOpen = true })
                 }
@@ -326,6 +327,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 Page.COLOR -> ColorBody(vm, Modifier.weight(1f))
                 Page.STAB -> StabBody(vm, Modifier.weight(1f))
                 Page.CINEMA -> CinemaBody(vm, Modifier.weight(1f))
+                Page.KEY -> KeyBody(vm, Modifier.weight(1f))
                 Page.SOUND -> SoundBody(vm, soon, Modifier.fillMaxWidth().weight(1f))
                 Page.EDIT -> EditBody(vm, soon) { timelineBounds = it }
             }
@@ -361,7 +363,7 @@ fun EditorScreen(vm: EditorViewModel) {
             SideEffect { vm.timelineCompact = w > h }
             SideEffect {
                 val modes = nowPage != Page.EDIT
-                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA
+                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA || nowPage == Page.KEY
                 mediaDocked = (shape == EditorLayout.STUDIO && !pages) || ((shape == EditorLayout.SIDE || shape == EditorLayout.TALL) && !modes)
             }
             LaunchedEffect(shape) { android.util.Log.i("GradenLayout", "$shape ${w.value.toInt()}x${h.value.toInt()} dp") }
@@ -380,7 +382,7 @@ fun EditorScreen(vm: EditorViewModel) {
             androidx.compose.runtime.CompositionLocalProvider(LocalPage provides page, LocalPageScope provides this, LocalPreviewStage provides stage) {
             val modes = page != Page.EDIT
             // Stabilize and Cinema bring their own page; Color opens in the tablet layout's side panel instead.
-            val pages = page == Page.STAB || page == Page.CINEMA
+            val pages = page == Page.STAB || page == Page.CINEMA || page == Page.KEY
             when (shape) {
                 // Upright phones and tablets: rounded cards on a darker ground, so the picture, the timeline and the
                 // tools (or an open page) each read as their own part.
@@ -404,7 +406,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         SplitGrip(hPx, share, 0.3f, 0.75f, usual) { if (!docked) phoneShare = it }
                         Column(Modifier.fillMaxWidth().weight(now).pageMotion(Edge.UNDER), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Column(Modifier.fillMaxWidth().weight(1f).pane()) { EditBody(vm, soon, tools = false) { timelineBounds = it } }
-                            AnimatedVisibility(!docked, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
+                            AnimatedVisibility(vm.selection != Selection.NONE && !docked, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
                                 Box(Modifier.fillMaxWidth().pane()) { Tools(vm, soon) }
                             }
                         }
@@ -574,7 +576,6 @@ fun EditorScreen(vm: EditorViewModel) {
         Panel { FullPage(vm.exportOpen) { ExportScreen(vm) } }
         Panel { CaptionSheet(vm) }
         CaptionEditDialog(vm)
-        CleanSpeechDialog(vm)
         Panel { Box(Modifier.fillMaxSize()) {
             ProjectSheet(settingsOpen, vm.meta, onClose = { settingsOpen = false }, onDone = {
                 settingsOpen = false
@@ -808,8 +809,8 @@ private fun ColumnScope.EditBody(vm: EditorViewModel, soon: (String) -> Unit, to
             color = Palette.TextDim, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center),
         )
     }
-    // One panel only: the tools that make sense for what is selected, and Add text and Record when nothing is.
-    AnimatedVisibility(tools, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
+    // One panel only, and only while something is selected: its tools are the ones that make sense for it.
+    AnimatedVisibility(tools && vm.selection != Selection.NONE, enter = expandVertically(spring(0.8f, 500f)) + fadeIn(), exit = shrinkVertically(spring(0.9f, 600f)) + fadeOut()) {
         Tools(vm, soon)
     }
 }
@@ -893,8 +894,8 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
     com.graden.editor.RecomposeProbe.hit("HostBar")
     BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp, end = 6.dp)) {
     // The buttons draw together a little on a narrow bar, to leave room for the name.
-    val slot = ((maxWidth - 132.dp) / 6).coerceIn(28.dp, 38.dp)
-    val named = maxWidth - slot * 6 >= 129.dp
+    val slot = ((maxWidth - 132.dp) / 8).coerceIn(28.dp, 38.dp)
+    val named = maxWidth - slot * 8 >= 129.dp
     androidx.compose.runtime.CompositionLocalProvider(LocalBarSlot provides slot) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         // Back to the projects: the arrow with the app's mark and name, one key. (The project's own name is in the "i" panel.)
@@ -923,6 +924,9 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
             val busy = vm.importQueue.any { !it.failed } || vm.assets.values.any { !vm.statusOf(it).ready }
             if (busy) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(6.dp).clip(CircleShape).background(Palette.Accent))
         }
+        // Text: adds a heading at the playhead and opens it for editing (the media box's Text section has the other styles).
+        BarIcon(Lucide.TypeT, "Add text") { vm.pause(); vm.addText(com.graden.editor.TextPresets.QUICK[0].cap) }
+        VoiceButton(vm)
         BarIcon(Lucide.Captions, "Auto captions", tint = if (vm.captionRun != null) Palette.Accent else Palette.Text) { vm.pause(); vm.openCaptions(null) }
         BarIcon(Lucide.Info, "Project and clip details", tint = if (vm.infoOpen) Palette.Accent else Palette.Text) { vm.infoOpen = !vm.infoOpen }
         SaveButton(vm)
@@ -933,31 +937,34 @@ private fun HostBar(vm: EditorViewModel, soon: (String) -> Unit, onClose: () -> 
 }
 
 /**
- * Voice-over, as a tile in the tools strip: records the microphone while the timeline plays from the playhead; tap again
- * to stop, and the recording lands on its own audio lane. A headset keeps the picture's sound out of it.
+ * Voice-over: records the microphone while the timeline plays from the playhead; tap again to stop, and the recording
+ * lands on its own audio lane. A headset keeps the picture's sound out of it.
  */
 @Composable
-private fun RecordTool(vm: EditorViewModel) {
+private fun VoiceButton(vm: EditorViewModel) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.startVoice() else vm.say("Allow the microphone to record a voice-over")
     }
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "rec")
+    val a by pulse.animateFloat(
+        1f, 0.35f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "recAlpha",
+    )
     val on = vm.voiceRecording
-    // The tile pulses only while recording.
-    val pulseAlpha = if (on) {
-        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "rec")
-        pulse.animateFloat(
-            1f, 0.35f,
-            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
-            label = "recAlpha",
-        ).value
-    } else 1f
-    val secs = vm.voiceElapsedMs / 1000
-    Box(Modifier.graphicsLayer { alpha = pulseAlpha }) {
-        Tool(Lucide.Mic, if (on) "Stop %d:%02d".format(secs / 60, secs % 60) else "Record", color = if (on) Palette.Danger else Soft, width = if (on) 66.dp else 54.dp) {
+    Box(
+        Modifier.size(LocalBarSlot.current, 38.dp).clip(CircleShape).clickable {
             if (on) vm.stopVoice()
             else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startVoice()
             else ask.launch(android.Manifest.permission.RECORD_AUDIO)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Lucide.Mic, if (on) "Stop voice-over" else "Record a voice-over", tint = if (on) Palette.Danger else Palette.Text, modifier = Modifier.size(19.dp).graphicsLayer { alpha = if (on) a else 1f })
+        if (on) {
+            val s = vm.voiceElapsedMs / 1000
+            Text("%d:%02d".format(s / 60, s % 60), color = Palette.Danger, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -1051,6 +1058,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 it.setLook(vm.gradeFor(top), topAspect, vm.meta.scaling == "Fill", vm.cmFor(top, native = true), vm.layersFor(top))
                 it.setStab(vm.stabFor(top)) { _ -> vm.stabStillUs(top) }
                 it.cinema = vm.cinemaFor(top)
+                it.key = vm.keyFor(top)
             },
         )
         // Proxy scrub frame, drawn over the players only while scrubbing or trimming.
@@ -1089,6 +1097,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 // The scrub decoder stamps each frame with its own time.
                 it.setStab(vm.stabFor(sc)) { ns -> ns / 1000L }
                 it.cinema = vm.cinemaFor(sc)
+                it.key = vm.keyFor(sc)
             },
         )
         // Texts over the top picture, drawn as the export draws them (same size against the frame).
@@ -1097,7 +1106,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         val scopeKey by remember { derivedStateOf { vm.scopeKey() } }
         SideEffect { GradeGl.scopeTag = scopeKey }
         // Touching the canvas: select, move, resize, turn and crop pictures. Not while grading.
-        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && vm.soundClipId == null) CanvasOverlay(vm)
+        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && !vm.keyOpen && vm.soundClipId == null) CanvasOverlay(vm)
     }
         // Details of the picture on screen: opened from the "i" in the top bar; nothing sits on the canvas otherwise.
         val infoOpen = vm.infoOpen
@@ -1194,6 +1203,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         if (vm.colorOpen && vm.wipe >= 0f) WipeLine(vm)
         if (vm.colorOpen && vm.secondaryOverlay) SecondaryOverlay(vm)
         if (vm.cinemaOpen) { CinemaOverlay(vm); CinemaPeek(vm) }
+        if (vm.keyOpen) KeyOverlay(vm)
     }
 }
 
@@ -1310,7 +1320,6 @@ private fun WipeLine(vm: EditorViewModel) {
 /** Lane [t]'s text at the playhead, with its animation, drawn as the export draws it. */
 @Composable
 private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
-    val holder = remember { arrayOfNulls<android.graphics.Bitmap>(1) }
     val hidden by remember(t.id) { derivedStateOf { t.id in vm.hiddenTracks } }
     if (hidden) return
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -1322,33 +1331,7 @@ private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
         val area = com.graden.editor.CaptionRender.videoRect(vm.tracks, vm.assets, vm.hiddenTracks, us, size.width, size.height, vm.meta.scaling == "Fill")
         // An animation being tried out in the text panel plays here, at its own time.
         val demo = vm.textDemo?.takeIf { it.first == clip.id }?.second
-        val p3 = clip.p3
-        if (p3 == null) {
-            drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
-        } else {
-            // A 3D text: drawn flat into a picture, then laid on a fine grid whose points are placed by the camera.
-            val bw = size.width.toInt().coerceAtLeast(1)
-            val bh = size.height.toInt().coerceAtLeast(1)
-            val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
-                ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
-            bmp.eraseColor(0)
-            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, demo ?: (us - clip.startUs), clip.durationUs)
-            val pc = com.graden.editor.CaptionRender.centre(cap, area)
-            if (pc != null) {
-                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f, pc.y - size.height / 2f, p3.depth, p3.rx, p3.ry, 0f)
-                val n = 12
-                val verts = FloatArray((n + 1) * (n + 1) * 2)
-                var seen = true
-                for (j in 0..n) for (i in 0..n) {
-                    if (!fr.point(bw * i / n.toFloat() - pc.x, bh * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
-                }
-                val fade = fr.fade()
-                if (seen && fade > 0.003f) {
-                    val paint = android.graphics.Paint().apply { alpha = (fade * 255f).toInt().coerceIn(0, 255) }
-                    drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, paint) }
-                }
-            }
-        }
+        drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
     }
 }
 
@@ -1442,25 +1425,6 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                                 shape = LookShape(look)
                             }
                         }
-                        // A 3D layer is placed by the camera as well as a flat player can show it: its middle, size and turn
-                        // (the export is exact, with perspective across the picture).
-                        val p3 = shownClip?.p3
-                        if (p3 != null && look == null) {
-                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), tf.x * size.width, tf.y * size.height, p3.depth, p3.rx, p3.ry, tf.rot)
-                            val po = fr.pose()
-                            if (po == null) alpha = 0.004f
-                            else {
-                                scaleX = s * po.k * mx
-                                scaleY = s * po.k * my
-                                translationX = po.sx - size.width / 2f
-                                translationY = po.sy - size.height / 2f
-                                rotationX = po.rx * com.graden.editor.Scene3D.ANDROID_RX
-                                rotationY = po.ry * com.graden.editor.Scene3D.ANDROID_RY
-                                rotationZ = po.rz
-                                alpha = (alpha * po.fade).coerceAtLeast(0.004f)
-                                cameraDistance = po.zc.coerceAtLeast(64f)
-                            }
-                        }
                     },
                     // Drawn through the grade on the GPU, so a change to the grade shows at once, playing or paused.
                     factory = { ctx ->
@@ -1477,6 +1441,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         val clipNow = shownClip
                         it.setStab(vm.stabFor(clipNow)) { ns -> lp.frameForStamp(k, ns) ?: vm.stabStillUs(clipNow) }
                         it.cinema = vm.cinemaFor(clipNow)
+                        it.key = vm.keyFor(clipNow)
                     },
                 )
             }
@@ -1514,6 +1479,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                     it.setDetail(zoomOf(here, centre), restAsset?.width ?: 0, shownFracOf(restAspect, (vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)), vm.meta.scaling == "Fill"))
                     it.setStab(vm.stabFor(here)) { _ -> vm.stabStillUs(here) }
                     it.cinema = vm.cinemaFor(here)
+                    it.key = vm.keyFor(here)
                 },
             )
         }
@@ -1822,8 +1788,8 @@ private fun ToolPanel(vm: EditorViewModel, soon: (String) -> Unit, modifier: Mod
                 }
             }
         }
-        Tools(vm, soon, panel = true)
-        if (vm.selection == Selection.NONE) {
+        if (vm.selection != Selection.NONE) Tools(vm, soon, panel = true)
+        else {
             Text("Tap a clip on the timeline for its tools.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             Box(
                 Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1F15))
@@ -1842,7 +1808,7 @@ private fun ToolPanel(vm: EditorViewModel, soon: (String) -> Unit, modifier: Mod
 private fun Toolbar(vm: EditorViewModel, soon: (String) -> Unit, tools: Boolean, compact: Boolean = false) {
     Column(Modifier.fillMaxWidth().background(Ground)) {
         // No side panel: the clip's tools get their own strip, the full width, as on a phone.
-        if (tools) Tools(vm, soon)
+        if (tools && vm.selection != Selection.NONE) Tools(vm, soon)
         // Every playback button is always there, at any width: the controls scale to the room the bar has, and the
         // status pills (HDR, source, proxy) only come in where there is room to spare beside them.
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
@@ -2179,11 +2145,6 @@ private fun Wrap(modifier: Modifier, gapX: androidx.compose.ui.unit.Dp, gapY: an
 @Composable
 private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
     val kind = vm.selection
-    // These two come first whatever is selected: adding a text (a heading at the playhead, opened for editing; the media
-    // box's Text section has the other styles) and recording a voice-over need no clip.
-    Tool(Lucide.TypeT, "Add text", width = 60.dp) { vm.pause(); vm.addText(com.graden.editor.TextPresets.QUICK[0].cap) }
-    RecordTool(vm)
-    if (kind == Selection.NONE) return
     val video = kind == Selection.VIDEO || kind == Selection.SILENT_VIDEO
     val picture = video || kind == Selection.PICTURE
     val sound = kind == Selection.AUDIO || kind == Selection.VIDEO
@@ -2198,7 +2159,6 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         Tool(Lucide.Split, "Split", enabled = canSplit) { vm.split() }
         Tool(Lucide.Trash, "Delete", color = Palette.Danger) { vm.deleteSelected() }
         Tool(Lucide.Copy, "Duplicate") { vm.duplicateSelected() }
-        Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         return
     }
     // Trim opens the trim page; a picture has no length of its own to trim: its edges are brought into reach instead.
@@ -2218,17 +2178,15 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         if (vm.copiedGrade != null) Tool(Lucide.Palette, vm.copiedParts?.let { "Paste ${it.size}" } ?: "Paste grade", width = 64.dp) { vm.pasteGrade() }
         Tool(Lucide.Crop, "Crop") { vm.openCrop() }
         Tool(Lucide.Blend, "Blend", tinted = true) { vm.openBlend() }
-        Tool(Lucide.Tripod, "3D", tinted = true) { vm.openCam3() }
         if (video) Tool(Lucide.Stabilize, "Stabilize", tinted = true) { vm.openStab() }
         // The exact frame under the playhead, held for 1.5 s right after this clip on its layer.
         if (video) Tool(Lucide.Pause, if (vm.stillBusy) "Freezing…" else "Freeze", enabled = !vm.stillBusy) { vm.freezeFrame() }
         if (video) Tool(Lucide.Aperture, "Cinema DOF", tinted = true, width = 70.dp) { vm.openCinema() }
+        if (picture) Tool(Lucide.Wand, "Key & Mask", tinted = true, width = 72.dp) { vm.openKey() }
         Tool(Lucide.AnimIn, "Animation", width = 64.dp) { vm.selectedClipId?.let { vm.openFx(it, EditorViewModel.FxSlot.IN) } }
     }
     if (sound) Tool(Lucide.AudioLines, "Sound", tinted = true) { vm.openSound() }
     if (sound) Tool(Lucide.Captions, "Captions", tinted = true) { vm.pause(); vm.openCaptions(vm.selectedClipId) }
-    // The silences between sentences and the filler words cut out, the gaps closed.
-    if (sound) Tool(Lucide.Scissors, "Clean up", width = 62.dp, tinted = true) { vm.openClean() }
     // A video's sound copied out onto its own lane; the video keeps its sound until muted on its Sound page.
     if (kind == Selection.VIDEO) Tool(Lucide.Volume, "Extract") { vm.extractSound() }
     // The same, and the video is muted: the sound lives on its own lane from now on.

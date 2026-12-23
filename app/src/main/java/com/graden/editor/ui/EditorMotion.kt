@@ -117,13 +117,14 @@ import kotlinx.coroutines.launch
 
 // ---- pages -----------------------------------------------------------------------------------------------------------
 
-internal enum class Page { EDIT, COLOR, STAB, CINEMA, SOUND }
+internal enum class Page { EDIT, COLOR, STAB, CINEMA, KEY, SOUND }
 
 internal val EditorViewModel.page: Page
     get() = when {
         colorOpen -> Page.COLOR
         stabOpen -> Page.STAB
         cinemaOpen -> Page.CINEMA
+        keyOpen -> Page.KEY
         soundClipId != null -> Page.SOUND
         else -> Page.EDIT
     }
@@ -242,7 +243,7 @@ internal fun PreviewOnStage(stage: PreviewStage, page: Page, canvasAspect: Float
 
 // ---- the dock --------------------------------------------------------------------------------------------------------
 
-internal enum class Dock { FX, CURVE, BLEND, TEXT, BEATS, CAM3 }
+internal enum class Dock { FX, CURVE, BLEND, TEXT, BEATS }
 
 internal val EditorViewModel.dock: Dock?
     get() = when {
@@ -251,7 +252,6 @@ internal val EditorViewModel.dock: Dock?
         blendClipId != null -> Dock.BLEND
         textPanelFor != null -> Dock.TEXT
         beatsClipId != null -> Dock.BEATS
-        cam3Open -> Dock.CAM3
         else -> null
     }
 
@@ -262,7 +262,6 @@ internal fun EditorViewModel.closeDock() {
     if (blendClipId != null) closeBlend(keep = true)
     if (textPanelFor != null) textPanelFor = null
     if (beatsClipId != null) closeBeats()
-    if (cam3Open) closeCam3(keep = true)
 }
 
 /** How far the dock is open (0 shut, 1 open), and what is in it (kept while it closes). */
@@ -396,7 +395,6 @@ internal fun DockPanel(vm: EditorViewModel, dock: DockState, from: Edge, modifie
             Dock.BLEND -> BlendDock(vm)
             Dock.TEXT -> TextDock(vm)
             Dock.BEATS -> BeatsDock(vm)
-            Dock.CAM3 -> Cam3Dock(vm)
         }
     }
 }

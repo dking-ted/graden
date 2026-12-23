@@ -1,0 +1,538 @@
+package com.graden.editor.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.graden.editor.ChromaKey
+import com.graden.editor.EditorViewModel
+import com.graden.editor.KeyFx
+import com.graden.editor.MaskShape
+import com.graden.editor.MagicMask
+import com.graden.editor.ShapeKey
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+private val KGold = Color(0xFFF5C451)
+private val KGood = Color(0xFF7BE0A3)
+private val KBad = Color(0xFFEF6A6A)
+private val KWell = Color(0xFF15161B)
+private val KLift = Color(0xFF2A2B33)
+private val KHair = Color(0xFF24252C)
+
+// ---- top bar ---------------------------------------------------------------------------------------------------------
+
+@Composable
+fun KeyTopBar(vm: EditorViewModel) {
+    BackHandler(vm.keyOpen) { vm.closeKey() }
+    val l = vm.keyTarget
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BarKey(Lucide.X, "Close") { vm.closeKey() }
+        Column(Modifier.weight(1f).padding(start = 2.dp)) {
+            Text("Key & Mask", color = Pro.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Text(l?.let { vm.assets[it.clip.assetId]?.name } ?: "", color = Pro.Dim, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DoneKey { vm.closeKey() }
+    }
+}
+
+// ---- small parts -----------------------------------------------------------------------------------------------------
+
+@Composable
+private fun KSeg(options: List<String>, selected: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    Row(modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(11.dp)).background(KWell).border(1.dp, KHair, RoundedCornerShape(11.dp)).padding(3.dp)) {
+        options.forEachIndexed { i, o ->
+            val on = i == selected
+            val bg by animateColorAsState(if (on) KLift else Color.Transparent, tween(140), label = "kseg")
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(bg).clickable { onPick(i) }, contentAlignment = Alignment.Center) {
+                Text(o, color = if (on) Pro.Text else Pro.Dim, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun KHead(text: String) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = Pro.Dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun KAction(icon: ImageVector, label: String, on: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (on) KGold.copy(alpha = .14f) else KWell, tween(140), label = "kact")
+    val ink = if (!enabled) Pro.Faint else if (on) KGold else Pro.Text
+    Row(modifier.height(40.dp).clip(RoundedCornerShape(11.dp)).background(bg).border(1.dp, if (on) KGold.copy(alpha = .45f) else KHair, RoundedCornerShape(11.dp)).clickable(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label, color = ink, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun KNote(text: String, colour: Color = Pro.Dim) {
+    Text(text, color = colour, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp))
+}
+
+@Composable
+private fun KSlide(vm: EditorViewModel, label: String, value: Float, min: Float, max: Float, neutral: Float, format: String = "%.2f", after: (() -> Unit)? = null, set: (KeyFx, Float) -> KeyFx) {
+    ProSliderRaw(label, value, min, max, neutral, format,
+        onStart = { vm.gradeStart() }, onChange = { v -> vm.setKey { set(it, v) } }, onEnd = { vm.gradeEnd(); after?.invoke() },
+        onReset = { vm.setKeyOnce { set(it, neutral) }; after?.invoke() }, onType = null)
+}
+
+@Composable
+private fun SSlide(vm: EditorViewModel, i: Int, label: String, value: Float, min: Float, max: Float, neutral: Float, format: String = "%.2f", set: (MaskShape, Float) -> MaskShape) {
+    ProSliderRaw(label, value, min, max, neutral, format,
+        onStart = { vm.gradeStart() }, onChange = { v -> vm.setShape(i) { set(it, v) } }, onEnd = { vm.gradeEnd() },
+        onReset = { vm.gradeStart(); vm.setShape(i) { set(it, neutral) }; vm.gradeEnd() }, onType = null)
+}
+
+@Composable
+private fun KWorking(vm: EditorViewModel, busy: Float) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(vm.matteBusy.ifEmpty { "Working" }, color = Pro.Text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("${(busy * 100).toInt()}%", color = Palette.Accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(6.dp))
+            BarKey(Lucide.X, "Stop") { vm.cancelMatte() }
+        }
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(KHair)) {
+            Box(Modifier.fillMaxWidth(busy.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Palette.Accent))
+        }
+    }
+}
+
+// ---- body ------------------------------------------------------------------------------------------------------------
+
+@Composable
+fun KeyBody(vm: EditorViewModel, modifier: Modifier) {
+    val gt = vm.gradeTarget?.clip?.id
+    LaunchedEffect(gt) { vm.keyFollow() }
+    // Still showing its clip while the page slides away.
+    var lastClip by remember { mutableStateOf(vm.keyTarget?.clip) }
+    if (vm.keyOpen) lastClip = vm.keyTarget?.clip
+    val clip = lastClip
+    val fx = clip?.key ?: KeyFx()
+    Column(modifier.fillMaxWidth().background(Palette.Bg)) {
+        Box(Modifier.padding(horizontal = 8.dp).padding(top = 6.dp)) { ColorTimeline(vm, 78.dp) }
+        ColorTransport(vm)
+        vm.matteProgress?.let { KWorking(vm, it) }
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { KSeg(listOf("Key", "Shapes", "Magic mask"), vm.keyTool) { vm.keyTool = it; vm.keyPickArmed = false } }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 16.dp)) {
+            when (vm.keyTool) {
+                0 -> KeyTab(vm, fx.chroma)
+                1 -> ShapesTab(vm, fx)
+                else -> MagicTab(vm, fx.magic)
+            }
+            KHead("View")
+            KSeg(listOf("Normal", "Matte", "Checker", "Red"), vm.keyView) { vm.keyView = it }
+        }
+    }
+}
+
+@Composable
+private fun KeyTab(vm: EditorViewModel, ck: ChromaKey) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Wand, if (ck.on) "Key on" else "Key off", on = ck.on, modifier = Modifier.weight(1f)) { vm.setKeyOnce { it.copy(chroma = it.chroma.copy(on = !it.chroma.on)) } }
+        KAction(Lucide.Droplet, if (vm.keyPickArmed) "Tap the screen" else "Pick colour", on = vm.keyPickArmed, modifier = Modifier.weight(1f)) { vm.keyPickArmed = !vm.keyPickArmed }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Color(ck.colour)).border(1.dp, KHair, RoundedCornerShape(11.dp)))
+        KAction(Lucide.Circle, "Green", modifier = Modifier.weight(1f)) { vm.setKeyOnce { it.copy(chroma = it.chroma.copy(on = true, colour = 0xFF1FBF3F.toInt())) } }
+        KAction(Lucide.Circle, "Blue", modifier = Modifier.weight(1f)) { vm.setKeyOnce { it.copy(chroma = it.chroma.copy(on = true, colour = 0xFF2A4BD8.toInt())) } }
+    }
+    if (vm.keyPickArmed) KNote("Tap the screen colour on the picture, in a spot that is lit evenly.", KGold)
+    KHead("Matte")
+    KSlide(vm, "Tolerance", ck.tolerance, 0f, 1f, 0.15f) { k, v -> k.copy(chroma = k.chroma.copy(tolerance = v)) }
+    KSlide(vm, "Softness", ck.softness, 0f, 1f, 0.30f) { k, v -> k.copy(chroma = k.chroma.copy(softness = v)) }
+    KSlide(vm, "Keep highlights", ck.highlights, 0f, 1f, 0f) { k, v -> k.copy(chroma = k.chroma.copy(highlights = v)) }
+    KSlide(vm, "Keep shadows", ck.shadows, 0f, 1f, 0f) { k, v -> k.copy(chroma = k.chroma.copy(shadows = v)) }
+    KSlide(vm, "Clean background", ck.pedestal, 0f, 1f, 0f) { k, v -> k.copy(chroma = k.chroma.copy(pedestal = v)) }
+    KHead("Edge")
+    KSlide(vm, "Choke", ck.choke, -1f, 1f, 0f) { k, v -> k.copy(chroma = k.chroma.copy(choke = v)) }
+    KSlide(vm, "Soften", ck.soften, 0f, 1f, 0f) { k, v -> k.copy(chroma = k.chroma.copy(soften = v)) }
+    KSlide(vm, "Edge colour", ck.edgeColour, 0f, 1f, 0.6f) { k, v -> k.copy(chroma = k.chroma.copy(edgeColour = v)) }
+    KHead("Spill")
+    KSlide(vm, "Remove spill", ck.despill, 0f, 1f, 0.7f) { k, v -> k.copy(chroma = k.chroma.copy(despill = v)) }
+    KSlide(vm, "Spill range", ck.spillRange, 0f, 1f, 0.5f) { k, v -> k.copy(chroma = k.chroma.copy(spillRange = v)) }
+    KAction(Lucide.RotateCcw, "Reset key", modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { vm.setKeyOnce { it.copy(chroma = ChromaKey(on = it.chroma.on, colour = it.chroma.colour)) } }
+}
+
+@Composable
+private fun ShapesTab(vm: EditorViewModel, fx: KeyFx) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Circle, "Ellipse", modifier = Modifier.weight(1f)) { vm.addShape(MaskShape.ELLIPSE) }
+        KAction(Lucide.Crop, "Box", modifier = Modifier.weight(1f)) { vm.addShape(MaskShape.RECT) }
+        KAction(Lucide.Pencil, "Pen", modifier = Modifier.weight(1f)) { vm.addShape(MaskShape.PATH); vm.keyAddPoints = false }
+    }
+    if (fx.shapes.isEmpty()) { KNote("Add a shape, then drag it on the picture. Shapes add to each other, cut out of each other, or overlap."); return }
+    val i = vm.keyShape.coerceIn(0, fx.shapes.size - 1)
+    val sh = fx.shapes[i]
+    KHead("Shape")
+    KSeg(fx.shapes.mapIndexed { j, s -> "${j + 1} " + when (s.kind) { MaskShape.ELLIPSE -> "Ellipse"; MaskShape.RECT -> "Box"; else -> "Pen" } }, i) { vm.keyShape = it }
+    Box(Modifier.padding(top = 8.dp)) { KSeg(listOf("Add", "Subtract", "Overlap"), sh.mode) { m -> vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(mode = m) else s }) } } }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Eye, "Invert", on = sh.invert, modifier = Modifier.weight(1f)) { vm.gradeStart(); vm.setShape(i) { it.copy(invert = !it.invert) }; vm.gradeEnd() }
+        KAction(Lucide.Trash, "Delete", modifier = Modifier.weight(1f)) { vm.removeShape(i) }
+    }
+    if (sh.kind == MaskShape.PATH) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KAction(Lucide.Plus, if (vm.keyAddPoints) "Tap to add corners" else "Add corners", on = vm.keyAddPoints, modifier = Modifier.weight(1f)) { vm.keyAddPoints = !vm.keyAddPoints }
+        }
+        KNote("Drag a corner to move it. Hold a corner to remove it.")
+    }
+    KHead("Edge")
+    SSlide(vm, i, "Feather", sh.feather, 0f, 0.3f, 0.02f) { s, v -> s.copy(feather = v) }
+    SSlide(vm, i, "Expand", sh.expand, -0.2f, 0.2f, 0f) { s, v -> s.copy(expand = v) }
+    SSlide(vm, i, "Opacity", sh.opacity, 0f, 1f, 1f) { s, v -> s.copy(opacity = v) }
+    if (sh.kind == MaskShape.RECT) SSlide(vm, i, "Corner round", sh.round, 0f, 1f, 0.12f) { s, v -> s.copy(round = v) }
+    KHead("Movement")
+    val c = vm.keyTarget?.clip
+    val us = c?.let { vm.stabStillUs(it) ?: it.inUs } ?: 0L
+    val here = sh.keys.any { abs(it.us - us) <= 30_000L }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Plus, if (here) "Key here" else "Add key here", on = here, enabled = !here, modifier = Modifier.weight(1f)) {
+            vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(keys = (s.keys + ShapeKey(us)).sortedBy { it.us }) else s }) }
+        }
+        KAction(Lucide.Minus, "Remove key", enabled = here, modifier = Modifier.weight(1f)) {
+            vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(keys = s.keys.filter { abs(it.us - us) > 30_000L }) else s }) }
+        }
+    }
+    KNote(if (sh.keys.isEmpty()) "Add a key, then move the playhead and drag the shape: it follows along." else "${sh.keys.size} key(s). Drag the shape at another time to add a key there.")
+    if (sh.keys.isNotEmpty()) KAction(Lucide.RotateCcw, "Clear keys", modifier = Modifier.fillMaxWidth()) {
+        vm.setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) s.copy(keys = emptyList()) else s }) }
+    }
+}
+
+@Composable
+private fun MagicTab(vm: EditorViewModel, mg: MagicMask) {
+    val busy = vm.matteProgress != null
+    val ready = vm.matteReady
+    val c = vm.keyTarget?.clip
+    val outside = ready && c != null && (c.inUs < mg.fromUs - 100_000L || c.outUs > mg.toUs + 100_000L)
+    vm.matteNote?.let { KNote(it, if (ready) KGold else KBad) }
+    if (!ready) {
+        KNote("Finds every person in this clip with AI, then you tap who to keep. It runs on this phone, nothing is uploaded.")
+        KHead("Quality")
+        KSeg(listOf("Faster", "Better", "Enhanced"), mg.quality) { q -> vm.setKeyOnce { it.copy(magic = it.magic.copy(quality = q)) } }
+        KAction(Lucide.Users, "Find people", enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { vm.analyseMatte(mg.quality) }
+        return
+    }
+    if (outside) KNote("The clip now plays more than was analysed. Find people again to cover it.", KGold)
+    KHead("Who")
+    KSeg(listOf("Keep this person", "Take this one out"), if (vm.keyTapAdd) 0 else 1) { vm.keyTapAdd = it == 0 }
+    KNote(if (mg.seeds.isEmpty()) "Everyone found is kept. Tap a person on the picture to keep only them." else "${mg.seeds.size} tap(s). The person is followed forwards and backwards from where you tapped.")
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Undo, "Undo tap", enabled = mg.seeds.isNotEmpty() && !busy, modifier = Modifier.weight(1f)) { vm.matteUndoTap() }
+        KAction(Lucide.RotateCcw, "Everyone", enabled = mg.seeds.isNotEmpty() && !busy, modifier = Modifier.weight(1f)) { vm.matteClearTaps() }
+    }
+    KHead("Matte")
+    KSlide(vm, "Consistency", mg.consistency, 0f, 1f, 0.4f, after = { vm.reselectMatte() }) { k, v -> k.copy(magic = k.magic.copy(consistency = v)) }
+    KSlide(vm, "Edge snap", mg.refine, 0f, 1f, 0.6f) { k, v -> k.copy(magic = k.magic.copy(refine = v)) }
+    KSlide(vm, "Clean black", mg.cleanBlack, 0f, 1f, 0f) { k, v -> k.copy(magic = k.magic.copy(cleanBlack = v)) }
+    KSlide(vm, "Clean white", mg.cleanWhite, 0f, 1f, 1f) { k, v -> k.copy(magic = k.magic.copy(cleanWhite = v)) }
+    KSlide(vm, "Shrink / grow", mg.grow, -1f, 1f, 0f) { k, v -> k.copy(magic = k.magic.copy(grow = v)) }
+    KSlide(vm, "Blur", mg.blur, 0f, 1f, 0f) { k, v -> k.copy(magic = k.magic.copy(blur = v)) }
+    KSlide(vm, "Opacity", mg.opacity, 0f, 1f, 1f) { k, v -> k.copy(magic = k.magic.copy(opacity = v)) }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KAction(Lucide.Eye, "Invert", on = mg.invert, modifier = Modifier.weight(1f)) { vm.setKeyOnce { it.copy(magic = it.magic.copy(invert = !it.magic.invert)) } }
+        KAction(Lucide.Trash, "Remove mask", modifier = Modifier.weight(1f)) { vm.matteRemove() }
+    }
+    KHead("Quality")
+    KSeg(listOf("Faster", "Better", "Enhanced"), mg.quality) { q -> vm.setKeyOnce { it.copy(magic = it.magic.copy(quality = q)) } }
+    KAction(Lucide.Users, "Find people again", enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { vm.analyseMatte(mg.quality) }
+}
+
+// ---- on the picture --------------------------------------------------------------------------------------------------
+
+/** Where a clip lands in the preview area: left, top, width, height. */
+private fun keyPlaced(w: Float, h: Float, canvasAspect: Float, aspect: Float, fill: Boolean, scale: Float, tx: Float, ty: Float): FloatArray {
+    val cv = keyFit(w, h, canvasAspect)
+    val inner = if (fill) { val a = cv[2] / cv[3]; if (aspect > a) floatArrayOf(0f, 0f, cv[3] * aspect, cv[3]) else floatArrayOf(0f, 0f, cv[2], cv[2] / aspect) } else keyFit(cv[2], cv[3], aspect)
+    val pw = inner[2] * scale; val ph = inner[3] * scale
+    return floatArrayOf(cv[0] + cv[2] / 2 - pw / 2 + tx * cv[2], cv[1] + cv[3] / 2 - ph / 2 + ty * cv[3], pw, ph)
+}
+
+private fun keyFit(w: Float, h: Float, aspect: Float): FloatArray {
+    val a = w / h
+    return if (aspect > a) { val ph = w / aspect; floatArrayOf(0f, (h - ph) / 2, w, ph) } else { val pw = h * aspect; floatArrayOf((w - pw) / 2, 0f, pw, h) }
+}
+
+private enum class Grab { NONE, BODY, RIGHT, DOWN, TURN, CORNER }
+
+/** A shape as edited at the playhead: a shape with no keys changes itself, a keyed one gets a key here. */
+private fun keyedEdit(base: MaskShape, e: MaskShape, us: Long): MaskShape {
+    if (base.keys.isEmpty()) return e.copy(keys = emptyList())
+    val k: ShapeKey = if (base.kind != MaskShape.PATH) {
+        ShapeKey(us, e.cx - base.cx, e.cy - base.cy, if (base.rx > 1e-4f) e.rx / base.rx else 1f, e.angle - base.angle, e.feather)
+    } else {
+        val n = max(1, base.corners)
+        var mx = 0f; var my = 0f
+        for (j in 0 until base.corners) { mx += base.points[j * 2]; my += base.points[j * 2 + 1] }
+        var ex = 0f; var ey = 0f
+        for (j in 0 until e.corners) { ex += e.points[j * 2]; ey += e.points[j * 2 + 1] }
+        val m = max(1, e.corners)
+        ShapeKey(us, ex / m - mx / n, ey / m - my / n, 1f, 0f, e.feather)
+    }
+    return base.copy(keys = (base.keys.filter { abs(it.us - us) > 30_000L } + k).sortedBy { it.us })
+}
+
+@Composable
+fun KeyOverlay(vm: EditorViewModel) {
+    val c = vm.keyTarget?.clip ?: return
+    val a = vm.assets[c.assetId] ?: return
+    if (vm.isPlaying) return
+    val aspect = if (a.width > 0 && a.height > 0) a.width.toFloat() / a.height else 16f / 9f
+    val canvasAspect = vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)
+    val fill = vm.meta.scaling == "Fill"
+    val tf = c.tf
+    val fitted = vm.centreScaleOf(c) * tf.scale
+    val us = vm.stabStillUs(c) ?: c.inUs
+    val fx = c.key ?: KeyFx()
+    val dpx = LocalDensity.current.density
+    val vmNow by rememberUpdatedState(vm)
+    val fxNow by rememberUpdatedState(fx)
+    val usNow by rememberUpdatedState(us)
+    val aspectNow by rememberUpdatedState(aspect)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val box = keyPlaced(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), canvasAspect, aspect, fill, fitted, tf.x, tf.y)
+        val boxNow by rememberUpdatedState(box)
+        val tool = vm.keyTool
+        val sel = vm.keyShape.coerceIn(0, max(0, fx.shapes.size - 1))
+        val shown = fx.shapes.map { it.at(us, aspect) }
+        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val b = boxNow
+                val bw = b[2]; val bh = b[3]
+                if (bw < 2f || bh < 2f) return@awaitEachGesture
+                val v = vmNow
+                val toNx = { p: Offset -> (p.x - b[0]) / bw }
+                val toNy = { p: Offset -> (p.y - b[1]) / bh }
+                val inside = down.position.x >= b[0] && down.position.x <= b[0] + bw && down.position.y >= b[1] && down.position.y <= b[1] + bh
+                val t0 = down.position
+                val started = android.os.SystemClock.uptimeMillis()
+                var moved = false
+                var grab = Grab.NONE
+                var corner = -1
+                val idx = v.keyShape.coerceIn(0, max(0, fxNow.shapes.size - 1))
+                val base = fxNow.shapes.getOrNull(idx)
+                var cur: MaskShape? = base?.at(usNow, aspectNow)
+                val reach = 26f * dpx
+                if (v.keyTool == 1 && base != null && cur != null) {
+                    val s = cur
+                    if (s.kind == MaskShape.PATH) {
+                        for (j in 0 until s.corners) {
+                            val p = Offset(b[0] + s.points[j * 2] * bw, b[1] + s.points[j * 2 + 1] * bh)
+                            if ((p - t0).getDistance() < reach) { grab = Grab.CORNER; corner = j; break }
+                        }
+                    } else {
+                        val cx = b[0] + s.cx * bw; val cy = b[1] + s.cy * bh
+                        val th = (s.angle * PI / 180.0).toFloat()
+                        val ex = Offset(cos(th), sin(th)); val ey = Offset(-sin(th), cos(th))
+                        val c0 = Offset(cx, cy)
+                        val right = c0 + ex * (s.rx * bh); val downH = c0 + ey * (s.ry * bh); val turn = c0 - ey * (s.ry * bh + 34f * dpx)
+                        grab = when {
+                            (turn - t0).getDistance() < reach -> Grab.TURN
+                            (right - t0).getDistance() < reach -> Grab.RIGHT
+                            (downH - t0).getDistance() < reach -> Grab.DOWN
+                            else -> Grab.NONE
+                        }
+                    }
+                    if (grab == Grab.NONE) {
+                        // Anywhere inside the shape moves it.
+                        val p = t0
+                        val hit = if (s.kind == MaskShape.PATH) {
+                            var inPoly = false
+                            var j = s.corners - 1
+                            for (k in 0 until s.corners) {
+                                val xi = b[0] + s.points[k * 2] * bw; val yi = b[1] + s.points[k * 2 + 1] * bh
+                                val xj = b[0] + s.points[j * 2] * bw; val yj = b[1] + s.points[j * 2 + 1] * bh
+                                if ((yi > p.y) != (yj > p.y) && p.x < (xj - xi) * (p.y - yi) / (yj - yi + 1e-9f) + xi) inPoly = !inPoly
+                                j = k
+                            }
+                            inPoly
+                        } else {
+                            val th = (s.angle * PI / 180.0).toFloat()
+                            val d = p - Offset(b[0] + s.cx * bw, b[1] + s.cy * bh)
+                            val u = d.x * cos(th) + d.y * sin(th); val w2 = -d.x * sin(th) + d.y * cos(th)
+                            val ru = max(s.rx * bh, 1f); val rv = max(s.ry * bh, 1f)
+                            (u / ru) * (u / ru) + (w2 / rv) * (w2 / rv) <= 1.2f
+                        }
+                        if (hit) grab = Grab.BODY
+                    }
+                    if (grab != Grab.NONE) v.gradeStart()
+                }
+                var last = t0
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) {
+                        val dt = android.os.SystemClock.uptimeMillis() - started
+                        if (!moved) {
+                            val p = ch.position
+                            val nx = toNx(p); val ny = toNy(p)
+                            when {
+                                v.keyTool == 0 && v.keyPickArmed && inside -> v.pickKey(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
+                                v.keyTool == 2 && inside && v.matteReady && v.matteProgress == null -> v.matteTap(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f), v.keyTapAdd)
+                                v.keyTool == 1 && grab == Grab.CORNER && dt > 500 && base != null && base.keys.isEmpty() && (cur?.corners ?: 0) > 3 -> {
+                                    v.gradeStart()
+                                    v.setShape(idx) { s -> val pts = ArrayList(s.points); pts.removeAt(corner * 2 + 1); pts.removeAt(corner * 2); s.copy(points = pts) }
+                                    v.gradeEnd()
+                                }
+                                v.keyTool == 1 && grab == Grab.NONE && v.keyAddPoints && inside && base != null && base.kind == MaskShape.PATH && base.keys.isEmpty() && base.corners < MaskShape.MAX_POINTS -> {
+                                    v.gradeStart()
+                                    v.setShape(idx) { s -> s.copy(points = s.points + listOf(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))) }
+                                    v.gradeEnd()
+                                }
+                            }
+                        }
+                        if (grab != Grab.NONE) v.gradeEnd()
+                        break
+                    }
+                    val delta = ch.position - last
+                    if (!moved && (ch.position - t0).getDistance() > 8f * dpx) moved = true
+                    if (moved && grab != Grab.NONE && base != null && cur != null) {
+                        ch.consume()
+                        last = ch.position
+                        var e: MaskShape = cur
+                        val keyed = base.keys.isNotEmpty()
+                        val p = ch.position
+                        when (grab) {
+                            Grab.BODY -> {
+                                e = if (e.kind == MaskShape.PATH) e.copy(points = e.points.mapIndexed { j, q -> if (j % 2 == 0) q + delta.x / bw else q + delta.y / bh })
+                                else e.copy(cx = e.cx + delta.x / bw, cy = e.cy + delta.y / bh)
+                            }
+                            Grab.CORNER -> if (!keyed && corner >= 0 && corner < e.corners) {
+                                e = e.copy(points = e.points.mapIndexed { j, q -> if (j == corner * 2) toNx(p).coerceIn(0f, 1f) else if (j == corner * 2 + 1) toNy(p).coerceIn(0f, 1f) else q })
+                            }
+                            Grab.RIGHT, Grab.DOWN -> {
+                                val th = (e.angle * PI / 180.0).toFloat()
+                                val d = p - Offset(b[0] + e.cx * bw, b[1] + e.cy * bh)
+                                val u = (d.x * cos(th) + d.y * sin(th)) / bh
+                                val w2 = (-d.x * sin(th) + d.y * cos(th)) / bh
+                                if (keyed) {
+                                    val sc = if (grab == Grab.RIGHT) u / max(base.rx, 1e-3f) else w2 / max(base.ry, 1e-3f)
+                                    val f = sc.coerceIn(0.05f, 8f)
+                                    e = e.copy(rx = base.rx * f, ry = base.ry * f)
+                                } else e = if (grab == Grab.RIGHT) e.copy(rx = max(0.02f, u)) else e.copy(ry = max(0.02f, w2))
+                            }
+                            Grab.TURN -> {
+                                val d = p - Offset(b[0] + e.cx * bw, b[1] + e.cy * bh)
+                                e = e.copy(angle = (atan2(d.x, -d.y) * 180.0 / PI).toFloat())
+                            }
+                            Grab.NONE -> {}
+                        }
+                        cur = e
+                        val out = keyedEdit(base, e, usNow)
+                        v.setShape(idx) { _ -> out }
+                    }
+                }
+            }
+        }) {
+            val bx = box[0]; val by = box[1]; val bw = box[2]; val bh = box[3]
+            fun pt(nx: Float, ny: Float) = Offset(bx + nx * bw, by + ny * bh)
+            if (tool == 1) {
+                shown.forEachIndexed { i, s ->
+                    val on = i == sel
+                    val ink = if (on) KGold else Color.White.copy(alpha = .55f)
+                    val line = Stroke(width = (if (on) 2f else 1.4f) * dpx)
+                    if (s.kind == MaskShape.PATH) {
+                        if (s.corners >= 2) {
+                            val path = Path()
+                            for (j in 0 until s.corners) { val q = pt(s.points[j * 2], s.points[j * 2 + 1]); if (j == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y) }
+                            if (s.corners >= 3) path.close()
+                            drawPath(path, ink, style = line)
+                        }
+                        if (on) for (j in 0 until s.corners) {
+                            val q = pt(s.points[j * 2], s.points[j * 2 + 1])
+                            drawCircle(Color.Black.copy(alpha = .5f), 8f * dpx, q)
+                            drawCircle(KGold, 6f * dpx, q)
+                        }
+                    } else {
+                        val c0 = pt(s.cx, s.cy)
+                        val rxp = s.rx * bh; val ryp = s.ry * bh
+                        rotate(s.angle, c0) {
+                            if (s.kind == MaskShape.ELLIPSE) drawOval(ink, androidx.compose.ui.geometry.Offset(c0.x - rxp, c0.y - ryp), androidx.compose.ui.geometry.Size(rxp * 2, ryp * 2), style = line)
+                            else drawRoundRect(ink, androidx.compose.ui.geometry.Offset(c0.x - rxp, c0.y - ryp), androidx.compose.ui.geometry.Size(rxp * 2, ryp * 2),
+                                androidx.compose.ui.geometry.CornerRadius(s.round * min(rxp, ryp)), style = line)
+                            if (on) {
+                                drawLine(ink.copy(alpha = .6f), Offset(c0.x, c0.y - ryp), Offset(c0.x, c0.y - ryp - 34f * dpx), strokeWidth = 1.4f * dpx)
+                                for (h in listOf(Offset(c0.x + rxp, c0.y), Offset(c0.x, c0.y + ryp), Offset(c0.x, c0.y - ryp - 34f * dpx))) {
+                                    drawCircle(Color.Black.copy(alpha = .5f), 9f * dpx, h)
+                                    drawCircle(KGold, 7f * dpx, h)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (tool == 2) {
+                for (s in fx.magic.seeds) if (abs(s.us - us) < 80_000L) {
+                    val q = pt(s.x, s.y)
+                    drawCircle(Color.Black.copy(alpha = .5f), 12f * dpx, q)
+                    drawCircle(if (s.add) KGood else KBad, 9f * dpx, q)
+                }
+            }
+        }
+        val hint = when {
+            tool == 0 && vm.keyPickArmed -> "Tap the screen colour"
+            tool == 2 && vm.matteReady && vm.matteProgress == null -> if (vm.keyTapAdd) "Tap a person to keep" else "Tap a person to take out"
+            tool == 1 && fx.shapes.getOrNull(sel)?.kind == MaskShape.PATH && vm.keyAddPoints -> "Tap to add a corner"
+            else -> null
+        }
+        if (hint != null) Text(hint, color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 5.dp))
+    }
+}
