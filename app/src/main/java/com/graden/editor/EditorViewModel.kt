@@ -4610,6 +4610,114 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** The clip on the Stabilize page. */
     val stabTarget: Located? get() = stabClipId?.let(::locate)
 
+    /** Follows shape [i] of the open clip through the clip, forwards and backwards from the playhead, and keys it to match. */
+    fun trackShape(i: Int) {
+        val l = keyTarget ?: return
+        val c = l.clip
+        val a = assets[c.assetId] ?: return
+        if (a.isImage) { tell("Tracking needs a video clip"); return }
+        if (matteProgress != null) return
+        val shape = c.key?.shapes?.getOrNull(i) ?: return
+        val clipId = c.id
+        val aspect = keyAspect()
+        val us0 = stabStillUs(c) ?: c.inUs
+        val start = shape.at(us0, aspect)
+        val from = c.inUs; val to = c.outUs
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false); matteStop = stop
+        matteNote = null; matteProgress = 0f; matteBusy = "Reading frames"
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.Default) {
+            var lostCount = 0
+            var made: List<ShapeKey>? = null
+            val failure = runCatching {
+                // Small pictures kept in memory: the longer the clip, the smaller.
+                val frames = ((to - from) / 1_000_000.0 * 30.0).coerceAtLeast(1.0)
+                val edge = intArrayOf(480, 384, 320, 256, 192).firstOrNull { frames * it * it * 0.5625 <= 6.0e7 } ?: 160
+                val grays = ArrayList<ByteArray>()
+                val times = ArrayList<Long>()
+                var fw = 0; var fh = 0
+                com.graden.editor.cinema.FrameRun.run(app, android.net.Uri.parse(a.uri), from, to, edge, stop,
+                    { us, bmp ->
+                        if (fw == 0) { fw = bmp.width; fh = bmp.height }
+                        if (bmp.width == fw && bmp.height == fh) {
+                            val px = IntArray(fw * fh)
+                            bmp.getPixels(px, 0, fw, 0, 0, fw, fh)
+                            val g = ByteArray(fw * fh)
+                            for (k in px.indices) { val p = px[k]; g[k] = ((((p shr 16) and 255) * 77 + ((p shr 8) and 255) * 150 + (p and 255) * 29) shr 8).toByte() }
+                            grays += g; times += us
+                        }
+                    }, { p -> main.post { matteProgress = p * 0.5f } })
+                if (stop.get()) return@runCatching
+                main.post { matteBusy = "Following the shape" }
+                // The frame nearest the playhead.
+                var s0 = 0
+                for (k in times.indices) if (abs(times[k] - us0) < abs(times[s0] - us0)) s0 = k
+                val asp = fw.toFloat() / fh
+                val isPath = start.kind == MaskShape.PATH
+                var ccx = start.cx; var ccy = start.cy
+                if (isPath && start.corners > 0) {
+                    ccx = 0f; ccy = 0f
+                    for (k in 0 until start.corners) { ccx += start.points[k * 2]; ccy += start.points[k * 2 + 1] }
+                    ccx /= start.corners; ccy /= start.corners
+                }
+                val rad = (start.angle * Math.PI / 180.0).toFloat()
+                val co = kotlin.math.cos(rad); val si = kotlin.math.sin(rad)
+                val inside = { px: Float, py: Float ->
+                    val nx = px / fw; val ny = py / fh
+                    if (isPath) {
+                        var inP = false
+                        var j = start.corners - 1
+                        for (k in 0 until start.corners) {
+                            val xi = start.points[k * 2]; val yi = start.points[k * 2 + 1]
+                            val xj = start.points[j * 2]; val yj = start.points[j * 2 + 1]
+                            if ((yi > ny) != (yj > ny) && nx < (xj - xi) * (ny - yi) / (yj - yi + 1e-9f) + xi) inP = !inP
+                            j = k
+                        }
+                        inP
+                    } else {
+                        val dx = (nx - start.cx) * asp; val dy = ny - start.cy
+                        val u = dx * co + dy * si; val v = -dx * si + dy * co
+                        if (start.kind == MaskShape.ELLIPSE) (u / (start.rx * 0.95f)).let { it * it } + (v / (start.ry * 0.95f)).let { it * it } <= 1f
+                        else abs(u) <= start.rx * 0.95f && abs(v) <= start.ry * 0.95f
+                    }
+                }
+                fun key(us: Long, p: ShapeTracker.P) = ShapeKey(us, p.tx / fw, p.ty / fh, p.scale, p.turnDeg)
+                val out = arrayOfNulls<ShapeKey>(times.size)
+                out[s0] = ShapeKey(times[s0])
+                fun walk(range: IntProgression, base: Float) {
+                    val tr = ShapeTracker(fw, fh)
+                    if (!tr.start(grays[s0], ccx * fw, ccy * fh, inside)) throw java.io.IOException("Nothing to hold on to in that shape: pick a part of the picture with detail")
+                    var done = 0
+                    for (k in range) {
+                        if (k == s0) continue
+                        if (stop.get()) return
+                        val st = tr.next(grays[k])
+                        if (st.lost) lostCount++
+                        out[k] = key(times[k], st.pose)
+                        done++
+                        if (done % 8 == 0) main.post { matteProgress = base + 0.25f * done / times.size }
+                    }
+                }
+                walk(s0 + 1 until times.size, 0.5f)
+                walk(s0 - 1 downTo 0, 0.75f)
+                if (stop.get()) return@runCatching
+                var ks = out.filterNotNull().sortedBy { it.us }
+                if (ks.size > 1500) ks = ks.filterIndexed { k, _ -> k % 2 == 0 || k == ks.size - 1 }
+                made = ks
+            }.exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                matteProgress = null
+                if (stop.get()) return@withContext
+                if (failure != null) { matteNote = failure.message ?: "Couldn't follow the shape"; android.util.Log.w("ShapeTrack", "failed", failure); return@withContext }
+                val ks = made ?: return@withContext
+                if (locate(clipId) == null) return@withContext
+                setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) start.copy(keys = ks, tracked = true) else s }) }
+                matteNote = if (lostCount > 0) "Followed ${ks.size} frames. Lost it on $lostCount: drag the shape to put it back there." else "Followed ${ks.size} frames."
+            }
+        }
+    }
+
+
     // ---- cinema ----------------------------------------------------------------------
 
     var cinemaClipId by mutableStateOf<Long?>(null)
