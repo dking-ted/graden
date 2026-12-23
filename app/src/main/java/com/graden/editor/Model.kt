@@ -113,12 +113,8 @@ data class Clip(
     val blend: Int = Blend.NORMAL,
     /** Beats marked in its sound, by source time in order, so they stay on the music through any trim, move or speed. */
     val beats: List<Long> = emptyList(),
-    /** Clips with the same group number (not 0) move, duplicate and delete together; 0: in no group. */
-    val group: Long = 0L,
-    /** Where it sits in the 3D scene (see [Scene3D]); null: flat, not moved by the camera. */
-    val p3: P3? = null,
-    /** Masks: shapes that decide which part of the picture is seen (none: all of it). See [Mask]. */
-    val masks: List<Mask> = emptyList(),
+    /** Chroma key, shape masks and the magic mask on the picture (null: none). */
+    val key: KeyFx? = null,
 ) {
     /** The beats it plays, as times on the timeline. */
     val beatTimes: List<Long> get() = if (beats.isEmpty()) beats else beats.filter { it in inUs until outUs }.map { startUs + localOfSrc(it) }

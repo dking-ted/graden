@@ -145,10 +145,6 @@ private class GlCore(name: String) {
     private val extras = FrameExtras()
     private var copyOes = 0
     private var copy2d = 0
-    /** The mask program, and the texture holding the clip's masks (and which masks it holds). */
-    private var maskProg = 0
-    private var maskTex = 0
-    private var maskKey = 0
     /** The stamp of the newest frame kept in history, and the layers the last picture was drawn with (for the scopes). */
     private var histNs = Long.MIN_VALUE
     private var drawnLayers: FloatArray? = null
@@ -194,8 +190,6 @@ private class GlCore(name: String) {
         graded()
         copyOes = ShaderCache.program(GradeShader.VERTEX, FrameExtras.COPY_OES)
         copy2d = ShaderCache.program(GradeShader.VERTEX, FrameExtras.COPY_2D)
-        // Masks cut the picture drawn; if this program cannot be made the pictures simply show unmasked.
-        maskProg = runCatching { ShaderCache.program(GradeShader.VERTEX, MaskGl.FRAGMENT) }.getOrDefault(0)
         // On ANGLE (Vulkan underneath: Samsung's Xclipse GPUs, among others) the full grade shader reading a video frame
         // directly fails to build its pipeline and draws nothing (black preview). There, each frame is first copied
         // into a plain texture by a tiny shader and graded from that, as pictures are.
@@ -246,7 +240,6 @@ private class GlCore(name: String) {
         if (tex != 0) GLES20.glDeleteTextures(1, intArrayOf(tex), 0)
         looks.release()
         extras.release()
-        if (maskTex != 0) GLES20.glDeleteTextures(1, intArrayOf(maskTex), 0)
         cinemaGl?.release()
         if (fbo != 0) {
             GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
@@ -272,6 +265,10 @@ private class GlCore(name: String) {
     private var stabIndex = -1
     private val stabBuf = FloatArray(9)
     private val stabGl = StabGl()
+    private val keyGl = KeyGl()
+    private var keyFx: KeyFx? = null
+    private var keyUs = 0L
+    private var keyFrame: MatteFrame? = null
 
     /** Video frames go through [frameCopy] first (see where it is set). */
     private var viaCopy = false
@@ -338,6 +335,7 @@ private class GlCore(name: String) {
         GLES20.glUniform2f(p.uTexel, texelX, texelY)
         ColorPipe.set(p.id, cm)
         stabGl.set(p.id, stabTrack, stabIndex, stabBuf)
+        keyGl.set(p.id, keyFx, keyUs, if (texelX > 0f) texelY / texelX else 1f, keyFrame)
         GLES20.glUniform4fv(p.uL, LayerPack.SIZE, layers ?: LayerPack.PREVIEW_NONE, 0)
         GLES20.glUniform1f(p.uTime, (SystemClock.uptimeMillis() % 100_000L) / 1000f)
         extras.bindGlow(p.id, glowReady, fbW, fbH)
@@ -413,6 +411,10 @@ private class GlCore(name: String) {
         val stUs = if (st != null && (still != 0 || hasFrame)) v.stabClock?.invoke(ns) else null
         stabIndex = if (st != null && stUs != null) st.at(stUs, stabBuf) else -1
         stabTrack = st
+        val kfx = v.key?.takeIf { it.active && (still != 0 || hasFrame) }
+        keyFx = kfx
+        keyUs = if (kfx != null) (v.stabClock?.invoke(ns) ?: 0L) else 0L
+        keyFrame = if (kfx != null && kfx.magic.ready) keyGl.matte(kfx.magic.id, keyUs) else null
         // A jump in time (a seek, a cut) means the kept frames no longer belong to this picture.
         if (keepFrames > 0 && (ns < histNs || ns - histNs > 120_000_000L)) extras.resetHistory()
         if (keepFrames == 0) extras.resetHistory()
@@ -491,41 +493,12 @@ private class GlCore(name: String) {
             GLES20.glViewport(0, 0, w, h)
             histNs = ns
         }
-        applyMask(v, w, h)
         GLES20.glGetError().let { e -> if (e != GLES20.GL_NO_ERROR) GradeGl.report("draw", "GL error 0x" + Integer.toHexString(e) + if (viaCopy) " (copy)" else "") }
         val t0 = System.nanoTime()
         if (!EGL14.eglSwapBuffers(display, surface)) GradeGl.report("swap", "eglSwapBuffers 0x" + Integer.toHexString(EGL14.eglGetError()))
         val t1 = System.nanoTime()
         if ((t1 - t0) > 6_000_000L) android.util.Log.w("GradeProbe", "slow swap ${v.key} ${(t1 - t0) / 1_000_000}ms")
         if ((hasFrame || still != 0) && v.key == GradeGl.scopeTag) scopeCopy(v, tex, texM)
-    }
-
-    /**
-     * Cuts the picture just drawn to the clip's masks: what is on the surface (colour and alpha) is multiplied by the
-     * mask's coverage, so the part outside the masks becomes see-through and the lanes below show.
-     */
-    private fun applyMask(v: GradedVideoView, w: Int, h: Int) {
-        val run = v.mask ?: return
-        if (maskProg == 0) return
-        if (maskTex == 0 || run.key != maskKey) {
-            maskTex = MaskGl.upload(maskTex, run.bmp)
-            maskKey = run.key
-        }
-        val rect = v.placement(w, h)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, w, h)
-        GLES20.glUseProgram(maskProg)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(maskProg, "uMask"), 0)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(maskProg, "uRect"), 1, rect, 0)
-        val a = GLES20.glGetAttribLocation(maskProg, "aPos")
-        GLES20.glEnableVertexAttribArray(a)
-        GLES20.glVertexAttribPointer(a, 2, GLES20.GL_FLOAT, false, 0, quad)
-        GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFunc(GLES20.GL_ZERO, GLES20.GL_SRC_ALPHA)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
     private fun scopeCopy(v: GradedVideoView, tex: Int, texM: FloatArray) {
@@ -676,23 +649,15 @@ class GradedVideoView(context: Context, val key: String) : TextureView(context),
     /** Stabilisation of the clip shown, and the file time (us) of the frame drawn, from its stamp (null: unknown). */
     @Volatile var stab: StabTrack? = null
     @Volatile var stabClock: ((Long) -> Long?)? = null
+    /** Key and masks on the clip shown (null: none). Redraws when it changes. */
+    @Volatile var key: KeyFx? = null
+        set(v) { if (field != v) { field = v; redraw() } }
     /** The file time of the last frame the lens was drawn on. */
     @Volatile internal var dofUs = 0L
     /** Cinema on the clip shown, measured and resolved (null: none). Redraws when it changes. */
     @Volatile internal var cinema: CinemaRun? = null
         set(v) { if (field !== v) { field = v; redraw() } }
     internal val dofSettle = Runnable { redraw() }
-
-    /** The clip's masks as a coverage picture (null: none); read on the GL thread. */
-    @Volatile internal var mask: MaskRun? = null
-
-    /** Sets the masks the picture is cut to; redraws when they changed. */
-    fun setMask(run: MaskRun?) {
-        val now = mask
-        if (run === now || (run != null && now != null && run.key == now.key)) return
-        mask = run
-        redraw()
-    }
 
     /** Sets the stabilisation; redraws when it changed. */
     fun setStab(track: StabTrack?, clock: ((Long) -> Long?)?) {

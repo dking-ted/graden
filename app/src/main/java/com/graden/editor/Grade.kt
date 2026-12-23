@@ -292,7 +292,7 @@ void main() {
         FRAGMENT.replace("#extension GL_OES_EGL_image_external : require\n", "").replace("samplerExternalOES", "sampler2D")
     }
 
-    val FRAGMENT: String get() = FRAGMENT_SRC.replace("CM_FUNCS", "// GRADE-BODY\n" + ColorSpaces.GLSL + ColorPipe.GLSL + GradeTextures.GLSL)
+    val FRAGMENT: String get() = FRAGMENT_SRC.replace("CM_FUNCS", "// GRADE-BODY\n" + ColorSpaces.GLSL + ColorPipe.GLSL + GradeTextures.GLSL).replace("KEY_FUNCS", KeyShader.GLSL)
 
     private const val FRAGMENT_SRC = """
 #extension GL_OES_EGL_image_external : require
@@ -740,31 +740,6 @@ vec3 expose(vec3 c, float stops) {
     return c * exp2(stops / 2.4);
 }
 
-/**
- * What a qualifier looks at: this pixel's colour with the picture's own blocks and noise averaged away, [r] texels wide
- * (13 reads: the pixel, four at half the radius, eight at the full radius). Only the difference between the softened
- * and the sharp picture is added, so the correction made so far still shows through. Without this, a hue range picks
- * out every compression block in the shadows and the selection comes out blocky, which Resolve avoids by blurring
- * what it keys from.
- */
-vec3 qualColour(vec3 c, float r) {
-    vec2 d = uTexel * r;
-    vec3 base = cst(raw(vUv));
-    vec3 acc = base * 2.0;
-    float wsum = 2.0;
-    for (int k = 0; k < 4; k++) {
-        float a = 1.5707963 * float(k) + 0.3927;
-        acc += cst(raw(vUv + vec2(cos(a), sin(a)) * d * 0.5)) * 1.5;
-        wsum += 1.5;
-    }
-    for (int k = 0; k < 8; k++) {
-        float a = 0.7853982 * float(k);
-        acc += cst(raw(vUv + vec2(cos(a), sin(a)) * d));
-        wsum += 1.0;
-    }
-    return c + acc / wsum - base;
-}
-
 /** What the secondary being shown (Highlight) selects here, 0..1. */
 float gSecMask = 1.0;
 
@@ -777,15 +752,11 @@ vec3 secondaries(vec3 c) {
         vec4 w0 = uL[35 + i * 7]; vec4 w1 = uL[36 + i * 7]; vec4 a0 = uL[37 + i * 7];
         float m = 1.0;
         if (q0.w > 0.5) {
-            // The qualifier's smoothing rides in a1.z (1 plus the amount).
-            vec3 k = c;
-            float bl = a1.z - 1.0;
-            if (bl > 0.004) k = qualColour(c, bl * 14.0);
-            float y = luma(k);
-            float cb = (k.b - y) / 1.8556;
-            float cr = (k.r - y) / 1.5748;
-            float mx = max(k.r, max(k.g, k.b));
-            float sat = mx > 1e-5 ? clamp((mx - min(k.r, min(k.g, k.b))) / mx, 0.0, 1.0) : 0.0;
+            float y = luma(c);
+            float cb = (c.b - y) / 1.8556;
+            float cr = (c.r - y) / 1.5748;
+            float mx = max(c.r, max(c.g, c.b));
+            float sat = mx > 1e-5 ? clamp((mx - min(c.r, min(c.g, c.b))) / mx, 0.0, 1.0) : 0.0;
             float hue = fract(atan(cr, cb + 1e-9) / 6.2831853 - 0.2857 + 1.0);
             float sf = max(q0.z, 1e-3);
             if (q2.x > 0.5) { float dh = abs(hue - q0.x); dh = min(dh, 1.0 - dh); m *= 1.0 - smoothstep(q0.y, q0.y + sf, dh); m *= smoothstep(0.02, 0.08, sat); }
@@ -949,8 +920,10 @@ vec3 limit(vec3 o) {
 // Into the space the picture is shown or written in.
 vec3 fin(vec3 c) { return clamp(limit(xform(c, uXf[2], uXf[3], uXfY[1], uFinM)), 0.0, 1.0); }
 
+KEY_FUNCS
 void main() {
-    vec3 src = rawDetail(cst(inputAt(vUv)));
+    keyBegin();
+    vec3 src = rawDetail(cst(keyColour(inputAt(vUv))));
     src *= stabKeep;
     vec3 c = src;
     bool before = uL[70].z >= 0.0 && pic(vUv).x > uL[70].z;
@@ -983,7 +956,7 @@ void main() {
     vec3 o = fin(c);
     // Highlight: what the secondary selects in its colours, the rest a flat grey, as in Resolve.
     if (uL[71].w > 0.5) o = mix(vec3(0.16 + luma(o) * 0.2), o, gSecMask);
-    gl_FragColor = vec4(o, 1.0);
+    gl_FragColor = keyOut(o);
 }
 """
 }
