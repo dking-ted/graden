@@ -1053,7 +1053,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 it.setLook(vm.gradeFor(top), topAspect, vm.meta.scaling == "Fill", vm.cmFor(top, native = true), vm.layersFor(top))
                 it.setStab(vm.stabFor(top)) { _ -> vm.stabStillUs(top) }
                 it.cinema = vm.cinemaFor(top)
-                it.key = vm.keyFor(top)
+                it.keying = vm.keyFor(top)
             },
         )
         // Proxy scrub frame, drawn over the players only while scrubbing or trimming.
@@ -1092,7 +1092,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 // The scrub decoder stamps each frame with its own time.
                 it.setStab(vm.stabFor(sc)) { ns -> ns / 1000L }
                 it.cinema = vm.cinemaFor(sc)
-                it.key = vm.keyFor(sc)
+                it.keying = vm.keyFor(sc)
             },
         )
         // Texts over the top picture, drawn as the export draws them (same size against the frame).
@@ -1482,7 +1482,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         val clipNow = shownClip
                         it.setStab(vm.stabFor(clipNow)) { ns -> lp.frameForStamp(k, ns) ?: vm.stabStillUs(clipNow) }
                         it.cinema = vm.cinemaFor(clipNow)
-                        it.key = vm.keyFor(clipNow)
+                        it.keying = vm.keyFor(clipNow)
                     },
                 )
             }
@@ -1520,7 +1520,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                     it.setDetail(zoomOf(here, centre), restAsset?.width ?: 0, shownFracOf(restAspect, (vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)), vm.meta.scaling == "Fill"))
                     it.setStab(vm.stabFor(here)) { _ -> vm.stabStillUs(here) }
                     it.cinema = vm.cinemaFor(here)
-                    it.key = vm.keyFor(here)
+                    it.keying = vm.keyFor(here)
                 },
             )
         }
