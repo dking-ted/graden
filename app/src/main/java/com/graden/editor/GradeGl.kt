@@ -418,7 +418,7 @@ private class GlCore(name: String) {
         val stUs = if (st != null && (still != 0 || hasFrame)) v.stabClock?.invoke(ns) else null
         stabIndex = if (st != null && stUs != null) st.at(stUs, stabBuf) else -1
         stabTrack = st
-        val kfx = v.key?.takeIf { it.active && (still != 0 || hasFrame) }
+        val kfx = v.keying?.takeIf { it.active && (still != 0 || hasFrame) }
         keyFx = kfx
         keyUs = if (kfx != null) (v.stabClock?.invoke(ns) ?: 0L) else 0L
         keyFrame = if (kfx != null && kfx.magic.ready) keyGl.matte(kfx.magic.id, keyUs) else null
@@ -686,7 +686,7 @@ class GradedVideoView(context: Context, val key: String) : TextureView(context),
     @Volatile var stab: StabTrack? = null
     @Volatile var stabClock: ((Long) -> Long?)? = null
     /** Key and masks on the clip shown (null: none). Redraws when it changes. */
-    @Volatile var key: KeyFx? = null
+    @Volatile var keying: KeyFx? = null
         set(v) { if (field != v) { field = v; redraw() } }
     /** The file time of the last frame the lens was drawn on. */
     @Volatile internal var dofUs = 0L
