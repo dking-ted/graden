@@ -169,7 +169,7 @@ fun KeyBody(vm: EditorViewModel, modifier: Modifier) {
         Box(Modifier.padding(horizontal = 8.dp).padding(top = 6.dp)) { ColorTimeline(vm, 78.dp) }
         ColorTransport(vm)
         vm.matteProgress?.let { KWorking(vm, it) }
-        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { KSeg(listOf("Key", "Shapes", "Magic mask"), vm.keyTool) { vm.keyTool = it; vm.keyPickArmed = false } }
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { KSeg(listOf("Key", "Magic mask"), if (vm.keyTool == 2) 1 else 0) { vm.keyTool = if (it == 1) 2 else 0; vm.keyPickArmed = false } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 16.dp)) {
             when (vm.keyTool) {
                 0 -> KeyTab(vm, fx.chroma)

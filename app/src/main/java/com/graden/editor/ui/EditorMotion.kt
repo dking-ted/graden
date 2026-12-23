@@ -243,7 +243,7 @@ internal fun PreviewOnStage(stage: PreviewStage, page: Page, canvasAspect: Float
 
 // ---- the dock --------------------------------------------------------------------------------------------------------
 
-internal enum class Dock { FX, CURVE, BLEND, TEXT, BEATS }
+internal enum class Dock { FX, CURVE, BLEND, TEXT, BEATS, CAM3 }
 
 internal val EditorViewModel.dock: Dock?
     get() = when {
@@ -252,6 +252,7 @@ internal val EditorViewModel.dock: Dock?
         blendClipId != null -> Dock.BLEND
         textPanelFor != null -> Dock.TEXT
         beatsClipId != null -> Dock.BEATS
+        cam3Open -> Dock.CAM3
         else -> null
     }
 
@@ -262,6 +263,7 @@ internal fun EditorViewModel.closeDock() {
     if (blendClipId != null) closeBlend(keep = true)
     if (textPanelFor != null) textPanelFor = null
     if (beatsClipId != null) closeBeats()
+    if (cam3Open) closeCam3(keep = true)
 }
 
 /** How far the dock is open (0 shut, 1 open), and what is in it (kept while it closes). */
@@ -395,6 +397,7 @@ internal fun DockPanel(vm: EditorViewModel, dock: DockState, from: Edge, modifie
             Dock.BLEND -> BlendDock(vm)
             Dock.TEXT -> TextDock(vm)
             Dock.BEATS -> BeatsDock(vm)
+            Dock.CAM3 -> Cam3Dock(vm)
         }
     }
 }
