@@ -922,6 +922,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
 
     private val stabTmp = FloatArray(9)
     private val stabGl = com.graden.editor.StabGl()
+    private val keyGl = com.graden.editor.KeyGl()
 
     // Blend modes other than Normal: the layer is drawn on its own, then laid over a copy of what is under it by a shader
     // with the same formulas as Android's blend modes (which the preview uses).
@@ -1082,12 +1083,20 @@ class Compositor(private val context: Context, private val project: ExportProjec
             GLES20.glUniform3f(u("uCircle"), 0f, 0f, -1f)
         }
         GLES20.glUniform1f(u("uAlpha"), alpha * fade3)
+        // The masks apply to the finished picture only, not to the blurred copy the glow is made from.
+        GLES20.glUniform1f(u("uMaskOn"), 0f)
         val g = p.clip.grade
         GLES20.glUniform1f(u("uOn"), if (g.isIdentity) 0f else 1f)
         com.graden.editor.ColorPipe.set(gradeProg, project.pipes[p.clip.id] ?: noPipe)
         val stab = project.stabs[p.clip.id]?.takeIf { !a.isImage }
         val stabI = stab?.at(srcAt(p, us), stabTmp) ?: -1
         stabGl.set(gradeProg, stab, stabI, stabTmp)
+        run {
+            val kfx = p.clip.key?.takeIf { it.active }
+            val kUs = srcAt(p, us)
+            val kFrame = if (kfx != null && kfx.magic.ready) keyGl.matte(kfx.magic.id, kUs) else null
+            keyGl.set(gradeProg, kfx, kUs, (shownW / shownH.coerceAtLeast(1f)), kFrame)
+        }
         var layers = project.layers[p.clip.id] ?: com.graden.editor.LayerPack.EXPORT_NONE
         GLES20.glUniform1f(u("uTime"), us / 1e6f)
         GLES20.glUniform4fv(u("uG"), 9, g.uniforms(), 0)
@@ -1130,9 +1139,17 @@ class Compositor(private val context: Context, private val project: ExportProjec
         GLES20.glUniform4fv(u("uL"), com.graden.editor.LayerPack.SIZE, layers, 0)
         ex.bindGlow(gradeProg, needGlow, outW, outH)
         ex.bindHistory(gradeProg, keep)
+        val maskTex = maskTexture(p, aspect)
+        if (maskTex != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE11)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
+            GLES20.glUniform1i(u("uMask"), 11)
+            GLES20.glUniform1f(u("uMaskOn"), 1f)
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, src)
         drawQuad(gradeProg)
+        if (maskTex != 0) GLES20.glUniform1f(u("uMaskOn"), 0f)
         // This frame, as read in, joins the clip's history.
         if (keep > 0) copies[p.clip.id]?.let { c ->
             val blend = GLES20.glIsEnabled(GLES20.GL_BLEND)
@@ -1153,6 +1170,25 @@ class Compositor(private val context: Context, private val project: ExportProjec
     }
 
     private val cinemaGl by lazy { com.graden.editor.CinemaGl(context) }
+
+    /** Per clip: the texture holding its masks, and which masks (and picture shape) it was drawn for. */
+    private class MaskTex(var tex: Int = 0, var key: Int = 0)
+    private val maskTexes = HashMap<Long, MaskTex>()
+
+    /** The clip's masks as a texture, drawn at up to 2048 px on the long side (0: the clip has no mask on). */
+    private fun maskTexture(p: Pic, aspect: Float): Int {
+        if (p.clip.masks.none { it.on }) return 0
+        val key = java.util.Objects.hash(p.clip.masks, Math.round(aspect * 1000f))
+        val e = maskTexes.getOrPut(p.clip.id) { MaskTex() }
+        if (e.tex == 0 || e.key != key) {
+            val (mw, mh) = com.graden.editor.MaskRaster.size(aspect, 2048)
+            val bmp = runCatching { com.graden.editor.MaskRaster.render(p.clip.masks, mw, mh) }.getOrNull() ?: return 0
+            e.tex = com.graden.editor.MaskGl.upload(e.tex, bmp)
+            e.key = key
+            bmp.recycle()
+        }
+        return e.tex
+    }
 
     /** Per clip: its glow copy, history and deflicker state. */
     private val extras = HashMap<Long, com.graden.editor.FrameExtras>()
@@ -1316,6 +1352,8 @@ uniform vec4 uCrop;
 uniform vec4 uClip;
 uniform vec3 uCircle;
 uniform float uAlpha;
+uniform sampler2D uMask;
+uniform float uMaskOn;
 """ + body + """
 float edge(vec4 r, vec2 p, float aa) {
     float d = min(min(p.x - r.x, r.z - p.x), min(p.y - r.y, r.w - p.y));
@@ -1329,8 +1367,10 @@ void main() {
     if (cover <= 0.0) discard;
     vUv = (p - uBase.xy) / (uBase.zw - uBase.xy);
     vec4 c = gradeMain();
+    // The clip's masks: coverage of the picture as it is before being placed (top row first, like the picture).
+    float mk = uMaskOn > 0.5 ? texture2D(uMask, vUv).a : 1.0;
     // The grade gives premultiplied colour (a chroma key makes it see-through).
-    gl_FragColor = c * (uAlpha * cover);
+    gl_FragColor = c * (uAlpha * cover * mk);
 }
 """
         }
