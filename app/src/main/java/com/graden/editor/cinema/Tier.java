@@ -68,7 +68,7 @@ public final class Tier {
         switch (level(c)) {
             case FAST: return 4;
             case TURBO: return 6;
-            default: return 3;
+            default: return 2;
         }
     }
 
