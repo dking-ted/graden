@@ -82,6 +82,9 @@ class ProjectStore(private val dir: File) {
                 .putOpt("ramp", if (c.ramp.isEmpty()) null else JSONArray().apply { c.ramp.forEach { put(it.toDouble()) } })
                 .apply { if (c.blend != Blend.NORMAL) put("bl", c.blend) }
                 .putOpt("bt", if (c.beats.isEmpty()) null else JSONArray().apply { c.beats.forEach { put(it) } })
+                .apply { if (c.group != 0L) put("gp", c.group) }
+                .putOpt("p3", c.p3?.toJson())
+                .putOpt("mk", Mask.toJson(c.masks))
                 .putOpt("key", c.key?.takeIf { !it.isDefault }?.toJson())
                 .putOpt("snd", if (c.snd.isDefault) null else JSONObject().put("v", c.snd.volume.toDouble()).put("m", c.snd.muted)
                     .put("n", c.snd.normalize).put("fi", c.snd.fadeInUs).put("fo", c.snd.fadeOutUs).put("p", c.snd.pan.toDouble())
@@ -115,7 +118,10 @@ class ProjectStore(private val dir: File) {
                 o.optJSONArray("ramp")?.let { a -> Ramp.read((0 until a.length()).map { a.getDouble(it).toFloat() }) } ?: emptyList(),
                 o.optInt("bl", Blend.NORMAL).let { if (it in 0 until Blend.COUNT) it else Blend.NORMAL },
                 o.optJSONArray("bt")?.let { a -> (0 until a.length()).map { a.getLong(it) }.sorted() } ?: emptyList(),
-                KeyFx.fromJson(o.optJSONObject("key")),
+                group = o.optLong("gp", 0L),
+                p3 = P3.fromJson(o.optJSONArray("p3")),
+                masks = Mask.fromJson(o.optJSONArray("mk")),
+                key = KeyFx.fromJson(o.optJSONObject("key")),
             )
         }
 
