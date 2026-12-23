@@ -499,7 +499,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        MatteStore.init(getApplication<Application>().filesDir)
         apply(tracks, save = false)
         refreshProjects()
     }
@@ -3696,6 +3695,133 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c.keys.isEmpty()) c.copy(opacity = v.coerceIn(0f, 1f)) else c.withKeyAt(playheadUs - c.startUs) { it.copy(opacity = v.coerceIn(0f, 1f)) }
     }
 
+    // ---- camera tracker -------------------------------------------------------------------------------------------
+
+    var trackOpen by mutableStateOf(false)
+        private set
+
+    /** 0 nothing tracked yet, 1 tracking, 2 tracked, 3 solving, 4 solved. */
+    var trackStage by mutableStateOf(0)
+        private set
+    var trackProgress by mutableStateOf(0f)
+        private set
+    var trackFrame by mutableStateOf(0)
+    var trackSelected by mutableStateOf(-1)
+
+    /** The lens's horizontal field of view in degrees; 0 lets the solve try several. */
+    var trackHfov by mutableStateOf(0f)
+    var trackSeconds by mutableStateOf(0f)
+        private set
+    var trackError by mutableStateOf<String?>(null)
+        private set
+    var trackSolve by mutableStateOf<CamSolve?>(null)
+        private set
+
+    /** Bumped when the tracker has something new to draw. */
+    var trackTick by mutableStateOf(0)
+        private set
+    var tracker by mutableStateOf<CamTracker?>(null)
+        private set
+    private var trackStop = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var trackClip: Clip? = null
+
+    /** Opens the camera tracker on the selected clip. */
+    fun openTracker() {
+        val c = selectedClipId?.let(::locate)?.clip ?: return
+        if (c.isCaption || assets[c.assetId] == null) return
+        pause()
+        if (trackStage != 1 && trackStage != 3 && trackClip?.id != c.id) { trackReset(); trackClip = c }
+        if (trackClip == null) trackClip = c
+        trackOpen = true
+    }
+
+    /** Shuts the page; tracking that is running goes on in the background. */
+    fun closeTracker() { trackOpen = false }
+
+    fun trackReset() {
+        if (trackStage == 1 || trackStage == 3) return
+        tracker?.release()
+        tracker = null
+        trackStage = 0; trackProgress = 0f; trackSolve = null; trackSelected = -1; trackFrame = 0; trackError = null; trackSeconds = 0f
+        trackTick++
+    }
+
+    fun trackCancel() { trackStop.set(true) }
+
+    /** Follows points through the clip, frame by frame, without holding the video in memory. */
+    fun trackAnalyse() {
+        if (trackStage == 1 || trackStage == 3) return
+        val c = trackClip ?: return
+        val a = assets[c.assetId] ?: return
+        if (!CamTrackNative.available) { trackError = "The camera tracker needs a 64-bit ARM phone."; return }
+        trackReset()
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        trackStop = stop
+        trackStage = 1
+        val app = getApplication<Application>()
+        val t0 = System.nanoTime()
+        cinemaServiceOn = true
+        ProxyJob.title = "Camera tracking"; ProxyJob.name = a.name; ProxyJob.percent = 0
+        ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
+        ProxyService.start(app)
+        val span = (c.outUs - c.inUs).coerceAtLeast(1L)
+        viewModelScope.launch(Dispatchers.Default) {
+            var made: CamTracker? = null
+            val failure = runCatching {
+                CamTracker.analyse(
+                    app, android.net.Uri.parse(a.uri), c.inUs, c.outUs, 640, 600, 15f, 3000, stop,
+                    { t -> made = t; tracker = t },
+                    { _, f, pts ->
+                        val p = ((pts - c.inUs).toFloat() / span).coerceIn(0f, 1f)
+                        trackProgress = p; trackFrame = f; trackTick++
+                        ProxyJob.percent = (p * 100).toInt(); ProxyJob.beat = android.os.SystemClock.elapsedRealtime()
+                    },
+                )
+            }.exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                cinemaServiceOn = false
+                if (jobAssetId == -1) ProxyService.stop(app)
+                val t = made
+                trackSeconds = (System.nanoTime() - t0) / 1e9f
+                trackStage = if ((t?.frames ?: 0) >= 2) 2 else 0
+                if (failure != null) trackError = failure.message ?: "Tracking failed."
+                else if ((t?.frames ?: 0) < 2) trackError = "No frames could be tracked."
+                trackFrame = 0
+                trackTick++
+            }
+        }
+    }
+
+    /** Works out how the camera moved between the tracked frames. */
+    fun trackSolveRun() {
+        val t = tracker ?: return
+        if (trackStage != 2 && trackStage != 4) return
+        trackStage = 3
+        trackError = null
+        val fov = trackHfov
+        viewModelScope.launch(Dispatchers.Default) {
+            val r = runCatching { t.solve(fov) }
+            withContext(Dispatchers.Main) {
+                val s = r.getOrNull()
+                trackSolve = s
+                trackStage = if (s != null) 4 else 2
+                if (s == null) trackError = r.exceptionOrNull()?.message ?: "The camera could not be solved from these tracks."
+                trackTick++
+            }
+        }
+    }
+
+    /** Takes the selected point out of the solve; the camera has to be solved again. */
+    fun trackRejectSelected() {
+        val t = tracker ?: return
+        if (trackSelected < 0 || trackStage == 1 || trackStage == 3) return
+        t.reject(trackSelected)
+        trackSelected = -1
+        trackSolve = null
+        if (trackStage == 4) trackStage = 2
+        trackTick++
+    }
+
     // ---- 3D camera ------------------------------------------------------------------------------------------------
 
     /** True while the 3D panel is open. */
@@ -4418,151 +4544,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         cropFrame = null
     }
 
-    // ---- the mask page -----------------------------------------------------------------
-
-    class MaskSession(val clipId: Long, val asset: MediaAsset, val before: List<Mask>)
-
-    var maskSession by mutableStateOf<MaskSession?>(null)
-        private set
-    /** The masks being edited on the page; they go onto the clip when Done is tapped. */
-    var maskDraft by mutableStateOf<List<Mask>>(emptyList())
-        private set
-    /** The mask chosen (-1: none), and whether points of a free shape are being placed. */
-    var maskSel by mutableStateOf(-1)
-        private set
-    var maskPen by mutableStateOf(false)
-        private set
-    /** The point of a free shape last touched (-1: none): the one Delete point takes away. */
-    var maskPoint by mutableStateOf(-1)
-    /** A still of the clip at the playhead to place the masks against. */
-    var maskFrame by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
-        private set
-
-    /** The clip's masks as the preview draws them (null: none on). */
-    fun maskFor(c: Clip?): MaskRun? {
-        if (c == null || c.masks.isEmpty()) return null
-        val a = assets[c.assetId] ?: return null
-        return MaskCache.get(c.masks, a.width.toFloat() / a.height.coerceAtLeast(1))
-    }
-
-    /** The Mask tool: opens the mask page for the selected picture, or the one on top at the playhead. */
-    fun openMask(): Boolean {
-        val l = (canvasClip() ?: topVideoAt(playheadUs))?.takeIf { it.trackId !in lockedTracks } ?: return false
-        val a = assets[l.clip.assetId] ?: return false
-        pause()
-        selectedClipId = l.clip.id
-        maskSession = MaskSession(l.clip.id, a, l.clip.masks)
-        maskDraft = l.clip.masks
-        maskSel = if (l.clip.masks.isEmpty()) -1 else 0
-        maskPen = false
-        maskPoint = -1
-        maskFrame = null
-        val atUs = l.clip.srcAt((playheadUs - l.clip.startUs).coerceIn(0L, l.clip.durationUs - 1))
-        viewModelScope.launch {
-            maskFrame = withContext(Dispatchers.IO) { runCatching { stillOf(a, atUs) }.getOrNull() }
-        }
-        return true
-    }
-
-    fun selectMask(i: Int) {
-        val target = maskDraft.getOrNull(i)?.id
-        if (i != maskSel) {
-            dropUnfinishedMask()
-            maskPen = false
-            maskPoint = -1
-        }
-        // By its number, as taking away an unfinished shape moves the others up.
-        maskSel = if (target == null) -1 else maskDraft.indexOfFirst { it.id == target }
-    }
-
-    fun maskAdd(kind: Int) {
-        if (maskDraft.size >= Mask.MAX_MASKS) { tell("Up to ${Mask.MAX_MASKS} masks on a clip"); return }
-        dropUnfinishedMask()
-        val id = (maskDraft.maxOfOrNull { it.id } ?: 0L) + 1
-        maskDraft = maskDraft + Mask(id, kind)
-        maskSel = maskDraft.lastIndex
-        maskPen = kind == Mask.PATH
-        maskPoint = -1
-    }
-
-    fun maskEdit(i: Int, f: (Mask) -> Mask) {
-        if (i !in maskDraft.indices) return
-        maskDraft = maskDraft.mapIndexed { j, m -> if (j == i) f(m) else m }
-    }
-
-    fun maskDelete(i: Int) {
-        if (i !in maskDraft.indices) return
-        maskDraft = maskDraft.filterIndexed { j, _ -> j != i }
-        maskSel = if (maskDraft.isEmpty()) -1 else i.coerceAtMost(maskDraft.lastIndex)
-        maskPen = false
-        maskPoint = -1
-    }
-
-    fun maskDuplicate(i: Int) {
-        val m = maskDraft.getOrNull(i) ?: return
-        if (maskDraft.size >= Mask.MAX_MASKS) { tell("Up to ${Mask.MAX_MASKS} masks on a clip"); return }
-        val id = (maskDraft.maxOfOrNull { it.id } ?: 0L) + 1
-        // A little to one side, so the copy can be seen.
-        val copy = m.copy(id = id, cx = m.cx + 0.04f, cy = m.cy + 0.04f, pts = m.pts.mapIndexed { k, v -> v + 0.04f })
-        maskDraft = maskDraft.take(i + 1) + copy + maskDraft.drop(i + 1)
-        maskSel = i + 1
-        maskPen = false
-        maskPoint = -1
-    }
-
-    fun maskClear() {
-        maskDraft = emptyList()
-        maskSel = -1
-        maskPen = false
-        maskPoint = -1
-    }
-
-    fun maskStartPen() {
-        if (maskDraft.getOrNull(maskSel)?.kind == Mask.PATH) maskPen = true
-    }
-
-    fun maskEndPen() {
-        maskPen = false
-        dropUnfinishedMask()
-    }
-
-    /** A free shape with fewer than three points is no shape: it is taken away. */
-    private fun dropUnfinishedMask() {
-        val i = maskSel
-        val m = maskDraft.getOrNull(i) ?: return
-        if (m.kind == Mask.PATH && m.pts.size < 6) {
-            maskDraft = maskDraft.filterIndexed { j, _ -> j != i }
-            maskSel = if (maskDraft.isEmpty()) -1 else i.coerceAtMost(maskDraft.lastIndex)
-        }
-    }
-
-    fun maskDropPoint() {
-        val i = maskSel
-        val m = maskDraft.getOrNull(i) ?: return
-        if (m.kind != Mask.PATH || m.pts.size <= 6) { tell("A shape needs at least 3 points"); return }
-        val n = m.pts.size / 2
-        val p = if (maskPoint in 0 until n) maskPoint else n - 1
-        maskEdit(i) { it.copy(pts = it.pts.filterIndexed { k, _ -> k / 2 != p }) }
-        maskPoint = -1
-    }
-
-    fun applyMask() {
-        val s = maskSession ?: return
-        dropUnfinishedMask()
-        val keep = maskDraft.filter { it.kind != Mask.PATH || it.pts.size >= 6 }
-        if (keep != s.before) commit(withClip(s.clipId) { listOf(it.copy(masks = keep)) })
-        closeMask()
-    }
-
-    fun closeMask() {
-        maskSession = null
-        maskFrame = null
-        maskDraft = emptyList()
-        maskSel = -1
-        maskPen = false
-        maskPoint = -1
-    }
-
     // ---- stabilisation ---------------------------------------------------------------
 
     /** The clip open on the Stabilize page (null: closed). */
@@ -4628,243 +4609,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The clip on the Stabilize page. */
     val stabTarget: Located? get() = stabClipId?.let(::locate)
-
-
-    // ---- key & mask ------------------------------------------------------------------
-
-    /** The clip open on the Key & Mask page (null: closed). */
-    var keyClipId by mutableStateOf<Long?>(null)
-        private set
-    val keyOpen: Boolean get() = keyClipId != null
-    val keyTarget: Located? get() = keyClipId?.let(::locate)
-    /** 0 Key (colour screen), 1 Shapes, 2 Magic mask. */
-    var keyTool by mutableStateOf(0)
-    /** The shape being edited on the canvas. */
-    var keyShape by mutableStateOf(0)
-    /** How the result is seen: 0 normal, 1 matte, 2 on a chequerboard, 3 removed part in red. */
-    var keyView by mutableStateOf(0)
-    /** Magic mask taps choose a person (true) or take one out (false). */
-    var keyTapAdd by mutableStateOf(true)
-    /** On a pen shape, taps on the picture add corners. */
-    var keyAddPoints by mutableStateOf(false)
-    /** True while the eyedropper is waiting for a tap on the picture. */
-    var keyPickArmed by mutableStateOf(false)
-    private var keyPicking by mutableStateOf(false)
-    /** Magic mask work: 0..1 while the AI or the selection runs (null: idle), what it is doing, and what it found or hit. */
-    var matteProgress by mutableStateOf<Float?>(null)
-        private set
-    var matteBusy by mutableStateOf("")
-        private set
-    var matteNote by mutableStateOf<String?>(null)
-    private var matteStop: java.util.concurrent.atomic.AtomicBoolean? = null
-    private var matteSerial = 0
-
-    fun openKey(): Boolean {
-        val l = (selectedClipId?.let(::locate)?.takeIf { tracks.firstOrNull { t -> t.id == it.trackId }?.pictures == true } ?: topVideoAt(playheadUs))
-            ?.takeIf { it.trackId !in lockedTracks } ?: return false
-        pause()
-        selectedClipId = l.clip.id
-        keyClipId = l.clip.id
-        keyShape = 0
-        matteNote = null
-        if (playheadUs < l.clip.startUs || playheadUs >= l.clip.endUs) seek(l.clip.startUs)
-        return true
-    }
-
-    /** The page works on the clip under the playhead, as Color does. */
-    fun keyFollow() {
-        val l = gradeTarget ?: return
-        if (l.clip.id == keyClipId) return
-        keyClipId = l.clip.id
-        selectedClipId = l.clip.id
-        keyShape = 0
-        matteNote = null
-    }
-
-    fun closeKey() {
-        gradeEnd()
-        keyClipId = null
-        keyView = 0
-        keyPickArmed = false
-    }
-
-    /** What the preview and export draw for [c]: null when it has no key, or while the eyedropper reads the bare picture. */
-    fun keyFor(c: Clip?): KeyFx? {
-        val k = c?.key ?: return null
-        if (keyPicking) return null
-        return if (c.id == keyClipId && keyView != 0) k.copy(view = keyView) else k
-    }
-
-    /** Live: the preview redraws straight away; [gradeStart] and [gradeEnd] around a drag make it one undo step. */
-    fun setKey(update: (KeyFx) -> KeyFx) {
-        val l = keyTarget ?: return
-        if (l.trackId in lockedTracks) return
-        val old = l.clip.key ?: KeyFx()
-        val n = update(old)
-        if (n == old) return
-        tracks = withClip(l.clip.id) { listOf(it.copy(key = n.takeIf { k -> !k.isDefault })) }
-    }
-
-    fun setKeyOnce(update: (KeyFx) -> KeyFx) {
-        gradeStart()
-        setKey(update)
-        gradeEnd()
-    }
-
-    /** The clip's picture shape (width over height), for placing new shapes. */
-    fun keyAspect(): Float {
-        val a = keyTarget?.clip?.let { assets[it.assetId] } ?: return 16f / 9f
-        return if (a.height > 0) a.width.toFloat() / a.height else 16f / 9f
-    }
-
-    fun addShape(kind: Int) {
-        val n = keyTarget?.clip?.key?.shapes?.size ?: 0
-        if (n >= KeyFx.MAX_SHAPES) { tell("Up to ${KeyFx.MAX_SHAPES} shapes on a clip"); return }
-        val asp = keyAspect()
-        setKeyOnce { k -> k.copy(shapes = k.shapes + KeyFx.newShape(kind, asp)) }
-        keyShape = n
-    }
-
-    fun removeShape(i: Int) {
-        setKeyOnce { k -> k.copy(shapes = k.shapes.filterIndexed { j, _ -> j != i }) }
-        keyShape = (keyShape - 1).coerceAtLeast(0)
-    }
-
-    fun setShape(i: Int, update: (MaskShape) -> MaskShape) {
-        setKey { k -> if (i !in k.shapes.indices) k else k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) update(s) else s }) }
-    }
-
-    /** Eyedropper: the colour at ([x], [y]) of the picture becomes the colour screen. */
-    fun pickKey(x: Float, y: Float) {
-        keyPickArmed = false
-        if (keyTarget == null) return
-        keyPicking = true   // the preview shows the picture without the key, so there is a colour to read
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(400)
-            val rgb = scopes.sample(x, y)
-            keyPicking = false
-            if (rgb == null) { tell("Couldn't read that spot"); return@launch }
-            fun b(v: Float) = (v * 255f + .5f).toInt().coerceIn(0, 255)
-            val col = (0xFF shl 24) or (b(rgb[0]) shl 16) or (b(rgb[1]) shl 8) or b(rgb[2])
-            setKeyOnce { k -> k.copy(chroma = k.chroma.copy(on = true, colour = col)) }
-        }
-    }
-
-    /** Which long edge the AI works at, by the magic mask's quality: Faster, Better, Enhanced. */
-    private fun matteEdge(q: Int) = when (q) { 0 -> 960; 2 -> 1920; else -> 1280 }
-
-    val matteReady: Boolean get() = keyTarget?.clip?.key?.magic?.let { it.fromUs < it.toUs && MatteStore.exists(MatteStore.idFor(keyClipId ?: -1L, "raw")) } == true
-
-    /** Runs the AI over the clip's playing part, once; then chooses the people tapped (or everyone) from the result. */
-    fun analyseMatte(quality: Int) {
-        val l = keyTarget ?: return
-        val a = assets[l.clip.assetId] ?: return
-        if (a.isImage) { tell("Magic mask works on video clips"); return }
-        if (matteProgress != null) return
-        val clipId = l.clip.id
-        val from = l.clip.inUs; val to = l.clip.outUs
-        val rawId = MatteStore.idFor(clipId, "raw")
-        val stop = java.util.concurrent.atomic.AtomicBoolean(false); matteStop = stop
-        matteNote = null; matteProgress = 0f; matteBusy = "Finding people"
-        val app = getApplication<Application>()
-        viewModelScope.launch(Dispatchers.Default) {
-            val failure = runCatching {
-                val target = MatteStore.file(rawId) ?: throw java.io.IOException("No place to keep the matte")
-                com.graden.editor.cinema.AiEngine.onNpu = false
-                com.graden.editor.cinema.MatteRun.run(app, android.net.Uri.parse(a.uri), from, to, matteEdge(quality), target, stop) { p ->
-                    main.post { matteProgress = p; matteBusy = "Finding people" }
-                }
-            }.exceptionOrNull()
-            withContext(Dispatchers.Main) {
-                if (failure != null) {
-                    matteProgress = null
-                    if (!stop.get()) matteNote = failure.message ?: "Couldn't make the matte"
-                    android.util.Log.w("MagicMask", "analysis", failure)
-                } else {
-                    val cur = locate(clipId)?.clip?.key ?: KeyFx()
-                    tracks = withClip(clipId) { listOf(it.copy(key = cur.copy(magic = cur.magic.copy(on = true, fromUs = from, toUs = to, quality = quality)))) }
-                    matteProgress = null
-                    reselectMatte(clipId)
-                }
-            }
-        }
-    }
-
-    /** Chooses the people from the raw matte again: quick, nothing is run on the AI. */
-    fun reselectMatte(forClip: Long? = null) {
-        val clipId = forClip ?: keyClipId ?: return
-        val mg = locate(clipId)?.clip?.key?.magic ?: return
-        val raw = MatteStore.reader(MatteStore.idFor(clipId, "raw")) ?: return
-        val id = MatteStore.idFor(clipId, "sel${++matteSerial}")
-        val old = mg.id
-        val stop = java.util.concurrent.atomic.AtomicBoolean(false); matteStop?.set(true); matteStop = stop
-        matteProgress = 0f; matteBusy = "Choosing"
-        val taps = mg.seeds.map { PersonSelect.Tap(raw.nearest(it.us), it.x, it.y, it.add) }
-        val consistency = mg.consistency
-        viewModelScope.launch(Dispatchers.Default) {
-            var report: PersonSelect.Report? = null
-            val failure = runCatching {
-                val target = MatteStore.file(id) ?: throw java.io.IOException("No place to keep the matte")
-                val w = MatteWriter(target, raw.width, raw.height)
-                try {
-                    report = PersonSelect(raw.width, raw.height).run(raw.count, { raw.frame(it) }, taps, consistency, { stop.get() },
-                        { p -> main.post { matteProgress = p } }) { i, alpha -> w.add(raw.times[i], alpha) }
-                    if (stop.get()) { w.abort(); return@runCatching }
-                    w.finish()
-                } catch (e: Throwable) { w.abort(); throw e }
-            }.exceptionOrNull()
-            withContext(Dispatchers.Main) {
-                matteProgress = null
-                if (stop.get()) { MatteStore.delete(id); return@withContext }
-                if (failure != null) { matteNote = failure.message ?: "Couldn't choose"; return@withContext }
-                val cur = locate(clipId)?.clip?.key ?: return@withContext
-                tracks = withClip(clipId) { listOf(it.copy(key = cur.copy(magic = cur.magic.copy(on = true, id = id)))) }
-                if (old.isNotEmpty() && old != id) MatteStore.delete(old)
-                matteNote = report?.let { r ->
-                    buildList {
-                        if (r.missed > 0) add("Nobody found under ${r.missed} tap(s): tap on a person.")
-                        if (r.lost.isNotEmpty()) add("Lost the person on ${r.lost.size} frame(s); tap them where they come back.")
-                        if (r.touching.isNotEmpty()) add("Touches someone else on ${r.touching.size} frame(s); a tap beside them there will separate them.")
-                    }.joinToString(" ").ifEmpty { null }
-                }
-                saveSoon()
-            }
-        }
-    }
-
-    /** A tap on the picture at the playhead: choose the person there ([add]), or take them out. */
-    fun matteTap(x: Float, y: Float, add: Boolean) {
-        val c = keyTarget?.clip ?: return
-        val us = stabStillUs(c) ?: c.inUs
-        gradeStart()
-        setKey { k -> k.copy(magic = k.magic.copy(seeds = k.magic.seeds + Seed(us, x, y, add))) }
-        gradeEnd()
-        if (matteReady) reselectMatte()
-    }
-
-    fun matteUndoTap() {
-        val c = keyTarget?.clip ?: return
-        if (c.key?.magic?.seeds.isNullOrEmpty()) return
-        setKeyOnce { k -> k.copy(magic = k.magic.copy(seeds = k.magic.seeds.dropLast(1))) }
-        if (matteReady) reselectMatte()
-    }
-
-    fun matteClearTaps() {
-        setKeyOnce { k -> k.copy(magic = k.magic.copy(seeds = emptyList())) }
-        if (matteReady) reselectMatte()
-    }
-
-    fun matteRemove() {
-        val id = keyClipId ?: return
-        cancelMatte()
-        val mg = keyTarget?.clip?.key?.magic
-        setKeyOnce { k -> k.copy(magic = MagicMask()) }
-        if (mg != null && mg.id.isNotEmpty()) MatteStore.delete(mg.id)
-        MatteStore.delete(MatteStore.idFor(id, "raw"))
-        matteNote = null
-    }
-
-    fun cancelMatte() { matteStop?.set(true); matteProgress = null }
 
     // ---- cinema ----------------------------------------------------------------------
 
