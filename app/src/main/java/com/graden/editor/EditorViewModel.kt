@@ -447,6 +447,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var trimBefore: List<Track>? = null
     private var trimProxy: String? = null
     private var moveOrig: Located? = null
+    /** When the picked-up clip belongs to a group that goes with it: every clip of the group; else null. */
+    private var moveGroup: List<Located>? = null
 
     val totalUs: Long get() = tracks.maxOfOrNull { it.endUs } ?: 0L
     /** The project's frame rate, chosen when it was created: timecodes and frame steps follow it. */
@@ -674,6 +676,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         importOpen = false
         importSession = emptyList()
         notice = null
+        groupPick = null
         closeColor()
         reverseJobs.values.forEach { it.cancel() }
         reverseJobs.clear()
@@ -1373,7 +1376,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The landing spot on [target] for a clip wanting to start at [wantUs]: snapped, then moved clear of other clips. */
     private fun slot(target: Int, wantUs: Long, durationUs: Long, exceptClip: Long?): DropTarget {
-        if (target == V0) { guide(null); return cut(wantUs, durationUs, exceptClip) }
+        if (target == V0) { guide(null); return cut(wantUs, durationUs, setOfNotNull(exceptClip)) }
         val others = (tracks.firstOrNull { it.id == target }?.clips ?: emptyList()).filter { it.id != exceptClip }
         val raw = wantUs.coerceAtLeast(0L)
         val snapped = snap(raw, durationUs, exceptClip)
@@ -1413,15 +1416,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Rule 2: the cut on V0 nearest to [wantUs], as an insertion point. */
-    private fun cut(wantUs: Long, durationUs: Long, exceptClip: Long?): DropTarget {
+    private fun cut(wantUs: Long, durationUs: Long, exceptIds: Set<Long>): DropTarget {
         val v0 = tracks.first { it.id == V0 }.clips
-        val own = v0.firstOrNull { it.id == exceptClip }
-        val rest = v0.filter { it.id != exceptClip }
-        // Measure against V0 as it will be without the clip being moved.
+        // The clip being moved, or the run of clips of a group being moved together (they sit side by side on V0).
+        val own = v0.filter { it.id in exceptIds }.sortedBy { it.startUs }
+        val ownStart = own.firstOrNull()?.startUs ?: 0L
+        val ownLen = own.sumOf { it.durationUs }
+        val rest = v0.filter { it.id !in exceptIds }
+        // Measure against V0 as it will be without the clips being moved.
         val t = when {
-            own == null -> wantUs
-            wantUs >= own.endUs -> wantUs - own.durationUs
-            wantUs > own.startUs -> own.startUs
+            own.isEmpty() -> wantUs
+            wantUs >= ownStart + ownLen -> wantUs - ownLen
+            wantUs > ownStart -> ownStart
             else -> wantUs
         }.coerceAtLeast(0L)
         var at = 0L
@@ -1438,7 +1444,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastDropLane = V0
         lastDropSlot = index.toLong()
         // Shown where that cut is now: after the moved clip's footprint if the cut lies beyond it.
-        val shown = cutUs + if (own != null && index > v0.indexOf(own)) own.durationUs else 0L
+        val shown = cutUs + if (own.isNotEmpty() && index > v0.indexOf(own.first())) ownLen else 0L
         return DropTarget(V0, shown, durationUs, index)
     }
 
@@ -1593,7 +1599,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Pulls [startUs] onto a nearby edge (timeline start, playhead, other clips) by either end of the clip. */
-    private fun snap(startUs: Long, durationUs: Long, excludeId: Long?): Long {
+    private fun snap(startUs: Long, durationUs: Long, excludeId: Long?, excludeIds: Set<Long> = emptySet()): Long {
         if (!snapEnabled || pxPerSec <= 0f) { guide(null); return startUs }
         var best = startUs
         var bestEdge: Long? = null
@@ -1614,7 +1620,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         consider(0L)
         consider(playheadUs)
-        for (t in tracks) for (c in t.clips) if (c.id != excludeId) {
+        for (t in tracks) for (c in t.clips) if (c.id != excludeId && c.id !in excludeIds) {
             consider(c.startUs)
             consider(c.endUs)
             for (b in c.beatTimes) consider(b)
@@ -2239,9 +2245,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteSelected() {
         val l = selectedClipId?.let(::locate) ?: return
-        if (l.trackId in lockedTracks) return
-        val removed = withClip(l.clip.id) { emptyList() }
-        commit(if (l.trackId == V0) ripple(removed, l.clip.endUs, -l.clip.durationUs) else removed)
+        // A clip in a group goes with all the others of its group.
+        val members = groupMembers(l.clip)
+        if (members.any { it.trackId in lockedTracks }) { if (members.size > 1) tell("A lane in this group is locked"); return }
+        var ts = tracks.map { t -> t.copy(clips = t.clips.filter { c -> members.none { it.clip.id == c.id } }) }
+        // What sat on V0 leaves a gap there; the other lanes close up after each one, the last one first.
+        for (m in members.filter { it.trackId == V0 }.sortedByDescending { it.clip.startUs }) ts = ripple(ts, m.clip.endUs, -m.clip.durationUs)
+        commit(ts)
+        if (members.size > 1) tell("Deleted ${members.size} clips")
     }
 
     /**
@@ -2255,15 +2266,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun duplicateSelected() {
         val l = selectedClipId?.let(::locate) ?: return
-        if (l.trackId in lockedTracks) return
-        val idx = tracks.indexOfFirst { it.id == l.trackId }
-        val src = tracks[idx]
-        // A transition belongs to the cut it sits on; the copy has no cut, so it starts plain.
-        val copy = l.clip.copy(id = nextClipId++, transition = null)
+        // A clip in a group is copied with all the others of its group; the copies form a group of their own.
+        val members = groupMembers(l.clip)
+        if (members.any { it.trackId in lockedTracks }) { if (members.size > 1) tell("A lane in this group is locked"); return }
+        val newGroup = if (members.size > 1) (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1 else 0L
         val list = tracks.toMutableList()
-        list.add(idx + 1, Track(nextTrackId++, src.video, listOf(copy), nextName(src.video, list), src.captions))
+        var selectCopy = l.clip.id
+        // The highest lane first, so the places of the lanes still to do do not move.
+        for (m in members.sortedByDescending { x -> tracks.indexOfFirst { t -> t.id == x.trackId } }) {
+            val idx = list.indexOfFirst { it.id == m.trackId }
+            val src = list[idx]
+            // A transition belongs to the cut it sits on; the copy has no cut, so it starts plain.
+            val copy = m.clip.copy(id = nextClipId++, transition = null, group = newGroup)
+            list.add(idx + 1, Track(nextTrackId++, src.video, listOf(copy), nextName(src.video, list), src.captions))
+            if (m.clip.id == l.clip.id) selectCopy = copy.id
+        }
         commit(list)
-        selectedClipId = copy.id
+        selectedClipId = selectCopy
     }
 
     fun undo() {
@@ -3197,38 +3216,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     val actionBar: Boolean get() = actionClipId != null && actionClipId == selectedClipId
 
-    /** Clips picked so far while a group is being made; null when no group is being made. */
-    var groupPick by mutableStateOf<Set<Long>?>(null)
-        private set
-
-    fun startGroupPick() { groupPick = setOfNotNull(selectedClipId) }
-
-    fun cancelGroupPick() { groupPick = null }
-
-    /** Puts the picked clips (two or more) into one new group. */
-    fun finishGroupPick() {
-        val ids = groupPick ?: return
-        groupPick = null
-        if (ids.size < 2) return
-        val g = (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1L
-        commit(tracks.map { t -> if (t.clips.none { it.id in ids }) t else t.copy(clips = t.clips.map { if (it.id in ids) it.copy(group = g) else it }) })
-        saveSoon()
-    }
-
-    /** Takes the selected clip's whole group apart. */
-    fun ungroupSelected() {
-        val g = selectedClipId?.let(::locate)?.clip?.group ?: return
-        if (g == 0L) return
-        commit(tracks.map { t -> t.copy(clips = t.clips.map { if (it.group == g) it.copy(group = 0L) else it }) })
-        saveSoon()
-    }
-
     /** First tap selects (white frame); a second tap on it brings up its action bar (accent frame); a third lets go. */
     fun tapClip(clipId: Long?) {
-        groupPick?.let { p ->
-            if (clipId != null) groupPick = if (clipId in p) p - clipId else p + clipId
-            return
-        }
+        // While clips are being picked for a group, a tap on a clip adds it or takes it out; nothing else changes.
+        if (groupPick != null) { if (clipId != null) toggleGroupPick(clipId); return }
         if (clipId != null && clipId == selectedClipId) {
             if (actionClipId == clipId) { selectedClipId = null; actionClipId = null } else actionClipId = clipId
         } else {
@@ -4468,11 +4459,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val l = selectedClipId?.let(::locate) ?: return
         val a = assets[l.clip.assetId] ?: return
         if (!a.hasAudio || a.isAudio || l.trackId in lockedTracks) return
+        // The picture and its sound go into one group, so they still move together (a clip already in a group keeps it).
+        val group = if (l.clip.group != 0L) l.clip.group else (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1
         // The detached sound is always heard, even if the video had been muted before.
-        val copy = l.clip.copy(id = nextClipId++, transition = null, animIn = null, animOut = null, tf = Tf(), snd = l.clip.snd.copy(muted = false))
+        val copy = l.clip.copy(id = nextClipId++, transition = null, animIn = null, animOut = null, tf = Tf(), snd = l.clip.snd.copy(muted = false), group = group, masks = emptyList(), key = null)
         val list = tracks.map { t ->
             if (t.id != l.trackId) t
-            else t.copy(clips = t.clips.map { x -> if (x.id == l.clip.id) x.copy(snd = x.snd.copy(muted = true)) else x })
+            else t.copy(clips = t.clips.map { x -> if (x.id == l.clip.id) x.copy(snd = x.snd.copy(muted = true), group = group) else x })
         }.toMutableList()
         list.add(0, Track(nextTrackId++, false, listOf(copy), nextName(false, list)))
         commit(list)
@@ -4852,6 +4845,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         keyShape = n
     }
 
+    /** Puts a ready-made shape (a corner list, see ShapeLib) on the clip as a pen shape. */
+    fun addShapePoints(points: List<Float>) {
+        val n = keyTarget?.clip?.key?.shapes?.size ?: 0
+        if (n >= KeyFx.MAX_SHAPES) { tell("Up to ${KeyFx.MAX_SHAPES} shapes on a clip"); return }
+        val asp = keyAspect()
+        setKeyOnce { k -> k.copy(shapes = k.shapes + KeyFx.newShape(MaskShape.PATH, asp).copy(points = points.take(MaskShape.MAX_POINTS * 2))) }
+        keyShape = n
+        keyAddPoints = false
+    }
+
     fun removeShape(i: Int) {
         setKeyOnce { k -> k.copy(shapes = k.shapes.filterIndexed { j, _ -> j != i }) }
         keyShape = (keyShape - 1).coerceAtLeast(0)
@@ -4992,6 +4995,114 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelMatte() { matteStop?.set(true); matteProgress = null }
+
+    /** Follows shape [i] of the open clip through the clip, forwards and backwards from the playhead, and keys it to match. */
+    fun trackShape(i: Int) {
+        val l = keyTarget ?: return
+        val c = l.clip
+        val a = assets[c.assetId] ?: return
+        if (a.isImage) { tell("Tracking needs a video clip"); return }
+        if (matteProgress != null) return
+        val shape = c.key?.shapes?.getOrNull(i) ?: return
+        val clipId = c.id
+        val aspect = keyAspect()
+        val us0 = stabStillUs(c) ?: c.inUs
+        val start = shape.at(us0, aspect)
+        val from = c.inUs; val to = c.outUs
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false); matteStop = stop
+        matteNote = null; matteProgress = 0f; matteBusy = "Reading frames"
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.Default) {
+            var lostCount = 0
+            var made: List<ShapeKey>? = null
+            val failure = runCatching {
+                // Small pictures kept in memory: the longer the clip, the smaller.
+                val frames = ((to - from) / 1_000_000.0 * 30.0).coerceAtLeast(1.0)
+                val edge = intArrayOf(480, 384, 320, 256, 192).firstOrNull { frames * it * it * 0.5625 <= 6.0e7 } ?: 160
+                val grays = ArrayList<ByteArray>()
+                val times = ArrayList<Long>()
+                var fw = 0; var fh = 0
+                com.graden.editor.cinema.FrameRun.run(app, android.net.Uri.parse(a.uri), from, to, edge, stop,
+                    { us, bmp ->
+                        if (fw == 0) { fw = bmp.width; fh = bmp.height }
+                        if (bmp.width == fw && bmp.height == fh) {
+                            val px = IntArray(fw * fh)
+                            bmp.getPixels(px, 0, fw, 0, 0, fw, fh)
+                            val g = ByteArray(fw * fh)
+                            for (k in px.indices) { val p = px[k]; g[k] = ((((p shr 16) and 255) * 77 + ((p shr 8) and 255) * 150 + (p and 255) * 29) shr 8).toByte() }
+                            grays += g; times += us
+                        }
+                    }, { p -> main.post { matteProgress = p * 0.5f } })
+                if (stop.get()) return@runCatching
+                main.post { matteBusy = "Following the shape" }
+                // The frame nearest the playhead.
+                var s0 = 0
+                for (k in times.indices) if (abs(times[k] - us0) < abs(times[s0] - us0)) s0 = k
+                val asp = fw.toFloat() / fh
+                val isPath = start.kind == MaskShape.PATH
+                var ccx = start.cx; var ccy = start.cy
+                if (isPath && start.corners > 0) {
+                    ccx = 0f; ccy = 0f
+                    for (k in 0 until start.corners) { ccx += start.points[k * 2]; ccy += start.points[k * 2 + 1] }
+                    ccx /= start.corners; ccy /= start.corners
+                }
+                val rad = (start.angle * Math.PI / 180.0).toFloat()
+                val co = kotlin.math.cos(rad); val si = kotlin.math.sin(rad)
+                val inside = { px: Float, py: Float ->
+                    val nx = px / fw; val ny = py / fh
+                    if (isPath) {
+                        var inP = false
+                        var j = start.corners - 1
+                        for (k in 0 until start.corners) {
+                            val xi = start.points[k * 2]; val yi = start.points[k * 2 + 1]
+                            val xj = start.points[j * 2]; val yj = start.points[j * 2 + 1]
+                            if ((yi > ny) != (yj > ny) && nx < (xj - xi) * (ny - yi) / (yj - yi + 1e-9f) + xi) inP = !inP
+                            j = k
+                        }
+                        inP
+                    } else {
+                        val dx = (nx - start.cx) * asp; val dy = ny - start.cy
+                        val u = dx * co + dy * si; val v = -dx * si + dy * co
+                        if (start.kind == MaskShape.ELLIPSE) (u / (start.rx * 0.95f)).let { it * it } + (v / (start.ry * 0.95f)).let { it * it } <= 1f
+                        else abs(u) <= start.rx * 0.95f && abs(v) <= start.ry * 0.95f
+                    }
+                }
+                fun key(us: Long, p: ShapeTracker.P) = ShapeKey(us, p.tx / fw, p.ty / fh, p.scale, p.turnDeg)
+                val out = arrayOfNulls<ShapeKey>(times.size)
+                out[s0] = ShapeKey(times[s0])
+                fun walk(range: IntProgression, base: Float) {
+                    val tr = ShapeTracker(fw, fh)
+                    if (!tr.start(grays[s0], ccx * fw, ccy * fh, inside)) throw java.io.IOException("Nothing to hold on to in that shape: pick a part of the picture with detail")
+                    var done = 0
+                    for (k in range) {
+                        if (k == s0) continue
+                        if (stop.get()) return
+                        val st = tr.next(grays[k])
+                        if (st.lost) lostCount++
+                        out[k] = key(times[k], st.pose)
+                        done++
+                        if (done % 8 == 0) main.post { matteProgress = base + 0.25f * done / times.size }
+                    }
+                }
+                walk(s0 + 1 until times.size, 0.5f)
+                walk(s0 - 1 downTo 0, 0.75f)
+                if (stop.get()) return@runCatching
+                var ks = out.filterNotNull().sortedBy { it.us }
+                if (ks.size > 1500) ks = ks.filterIndexed { k, _ -> k % 2 == 0 || k == ks.size - 1 }
+                made = ks
+            }.exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                matteProgress = null
+                if (stop.get()) return@withContext
+                if (failure != null) { matteNote = failure.message ?: "Couldn't follow the shape"; android.util.Log.w("ShapeTrack", "failed", failure); return@withContext }
+                val ks = made ?: return@withContext
+                if (locate(clipId) == null) return@withContext
+                setKeyOnce { k -> k.copy(shapes = k.shapes.mapIndexed { j, s -> if (j == i) start.copy(keys = ks, tracked = true) else s }) }
+                matteNote = if (lostCount > 0) "Followed ${ks.size} frames. Lost it on $lostCount: drag the shape to put it back there." else "Followed ${ks.size} frames."
+            }
+        }
+    }
+
 
     // ---- cinema ----------------------------------------------------------------------
 
@@ -6277,6 +6388,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun moveStart(clipId: Long): Boolean {
         val l = locate(clipId) ?: return false
         if (l.trackId in lockedTracks) return false
+        // A clip of a group takes the whole group with it, unless the group has picture on V0 and this is one of its
+        // other clips (that slides alone, against the picture), or its V0 clips are not side by side.
+        moveGroup = null
+        val all = if (l.clip.group != 0L) groupMembers(l.clip) else emptyList()
+        if (all.size > 1) {
+            val onV0 = all.filter { it.trackId == V0 }
+            val v0 = tracks.first { it.id == V0 }.clips.sortedBy { it.startUs }
+            val slots = onV0.map { m -> v0.indexOfFirst { it.id == m.clip.id } }.sorted()
+            val sideBySide = slots.zipWithNext().all { (a, b) -> b == a + 1 }
+            if (onV0.isEmpty() || (l.trackId == V0 && sideBySide)) {
+                if (all.any { it.trackId in lockedTracks }) { tell("A lane in this group is locked"); return false }
+                moveGroup = all
+            }
+        }
         cutMarksHidden = true
         pause()
         moveOrig = l
@@ -6292,6 +6417,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun moveDrag(deltaUs: Long, laneKey: Int?) {
         val l = moveOrig ?: return
+        val together = moveGroup
+        if (together != null) {
+            // A group only slides sideways; each clip stays on its own lane.
+            val onV0 = together.filter { it.trackId == V0 }
+            if (onV0.isNotEmpty()) {
+                // Its picture on V0 goes into a cut as one piece; the rest follow by the same distance.
+                drop = cut(onV0.minOf { it.clip.startUs } + deltaUs, onV0.sumOf { it.clip.durationUs }, onV0.map { it.clip.id }.toSet())
+            } else {
+                val want = l.clip.startUs + deltaUs.coerceAtLeast(-together.minOf { it.clip.startUs })
+                drop = DropTarget(l.trackId, snap(want, l.clip.durationUs, l.clip.id, together.map { it.clip.id }.toSet()), l.clip.durationUs)
+            }
+            return
+        }
         val video = tracks.first { it.id == l.trackId }.video
         // A caption stays on caption layers: its own, or another one it is dragged over.
         val target = if (l.clip.isCaption) tracks.firstOrNull { it.id == laneKey && it.captions && it.id !in lockedTracks }?.id ?: l.trackId
@@ -6302,10 +6440,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun moveEnd() {
         val l = moveOrig ?: return
         val d = drop
+        val together = moveGroup
         moveOrig = null
+        moveGroup = null
         movingClipId = null
         clearDrop()
         if (d == null) return
+        if (together != null) { moveTogether(l, together, d); return }
         val c = l.clip
         val v0 = tracks.first { it.id == V0 }.clips
         if (d.trackId == l.trackId && (if (l.trackId == V0) d.index == v0.indexOfFirst { it.id == c.id } else d.startUs == c.startUs)) return
@@ -6323,6 +6464,124 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         confirmTick++
         commit(ts)
         selectedClipId = c.id
+    }
+
+    /** Puts down a group: its V0 clips into the cut chosen, and every other member moved by the same distance. */
+    private fun moveTogether(l: Located, members: List<Located>, d: DropTarget) {
+        val ids = members.map { it.clip.id }.toSet()
+        val onV0 = members.filter { it.trackId == V0 }.sortedBy { it.clip.startUs }
+        var ts: List<Track> = tracks
+        val delta: Long
+        if (onV0.isNotEmpty()) {
+            val rest = tracks.first { it.id == V0 }.clips.filter { it.id !in ids }.sortedBy { it.startUs }.toMutableList()
+            rest.addAll(d.index.coerceIn(0, rest.size), onV0.map { it.clip })
+            val packed = pack(rest)
+            delta = packed.first { it.id == onV0.first().clip.id }.startUs - onV0.first().clip.startUs
+            ts = ts.map { if (it.id == V0) it.copy(clips = packed) else it }
+        } else {
+            delta = d.startUs - l.clip.startUs
+        }
+        // The clips on other lanes move by the same distance, never before the start of the timeline.
+        val others = members.filter { it.trackId != V0 }
+        val shift = if (others.isEmpty()) 0L else delta.coerceAtLeast(-others.minOf { it.clip.startUs })
+        if (shift != 0L) ts = ts.map { t ->
+            val mine = if (t.id == V0) emptyList() else t.clips.filter { it.id in ids }
+            if (mine.isEmpty()) t else t.copy(clips = settle(t.clips.filter { it.id !in ids }, mine.map { it.copy(startUs = it.startUs + shift) }))
+        }
+        if (ts == tracks) return
+        confirmTick++
+        commit(ts)
+        selectedClipId = l.clip.id
+    }
+
+    /** A lane's [rest] of clips with the [fixed] ones in place: any clip of the rest in their way is pushed along, in order. */
+    private fun settle(rest: List<Clip>, fixed: List<Clip>): List<Clip> {
+        val out = ArrayList<Clip>(fixed)
+        var floor = 0L
+        for (o in rest.sortedBy { it.startUs }) {
+            var s = maxOf(o.startUs, floor)
+            var again = true
+            while (again) {
+                again = false
+                for (f in fixed) if (s < f.endUs && s + o.durationUs > f.startUs) { s = f.endUs; again = true }
+            }
+            out += o.copy(startUs = s)
+            floor = s + o.durationUs
+        }
+        return out.sortedBy { it.startUs }
+    }
+
+    // ---- groups: clips that move, copy and delete together ------------------------------------------------------
+
+    /** While clips are being picked for a group: the ones picked so far; null otherwise. */
+    var groupPick by mutableStateOf<Set<Long>?>(null)
+        private set
+    private var groupPickFrom = 0L
+
+    /** Every clip of [c]'s group in timeline order; just [c] when it is in none. */
+    fun groupMembers(c: Clip): List<Located> {
+        if (c.group == 0L) return listOfNotNull(locate(c.id))
+        val out = ArrayList<Located>()
+        for (t in tracks) for (k in t.clips) if (k.group == c.group) out += Located(t.id, k, k.startUs)
+        return out.sortedBy { it.startUs }
+    }
+
+    /** The Group button: starts picking clips, beginning with the selected one. */
+    fun startGroupPick() {
+        val c = selectedClipId?.let(::locate)?.clip ?: return
+        pause()
+        groupPickFrom = c.group
+        groupPick = groupMembers(c).map { it.clip.id }.toSet()
+        actionClipId = null
+        tell("Tap the clips to group, then Done")
+    }
+
+    /** A tap on a clip while picking: in, or out again. A clip of another group brings its whole group. */
+    fun toggleGroupPick(clipId: Long) {
+        val picked = groupPick ?: return
+        val l = locate(clipId) ?: return
+        if (l.trackId in lockedTracks) { tell("That lane is locked"); return }
+        val unit = if (l.clip.group != 0L && l.clip.group != groupPickFrom) groupMembers(l.clip).map { it.clip.id }.toSet() else setOf(clipId)
+        groupPick = if (clipId in picked) picked - unit else picked + unit
+        hapticTick++
+    }
+
+    fun cancelGroupPick() {
+        groupPick = null
+        groupPickFrom = 0L
+    }
+
+    /** Done: the picked clips become one group (two at least); one undo step. */
+    fun finishGroupPick() {
+        val picked = groupPick ?: return
+        val from = groupPickFrom
+        if (picked.size < 2) {
+            // Nothing left to hold together: a group that was being changed is dissolved.
+            cancelGroupPick()
+            if (from != 0L) commit(tracks.map { t -> t.copy(clips = t.clips.map { if (it.group == from) it.copy(group = 0L) else it }) })
+            return
+        }
+        if (tracks.any { t -> t.id in lockedTracks && t.clips.any { it.id in picked } }) { tell("A picked clip is on a locked lane"); return }
+        val id = if (from != 0L) from else (tracks.flatMap { it.clips }.maxOfOrNull { it.group } ?: 0L) + 1
+        cancelGroupPick()
+        commit(tracks.map { t ->
+            t.copy(clips = t.clips.map { c ->
+                when {
+                    c.id in picked -> c.copy(group = id)
+                    from != 0L && c.group == from -> c.copy(group = 0L)
+                    else -> c
+                }
+            })
+        })
+        tell("Grouped ${picked.size} clips")
+    }
+
+    /** The Ungroup button: the selected clip's group is dissolved; its clips stay where they are. */
+    fun ungroupSelected() {
+        val g = selectedClipId?.let(::locate)?.clip?.group ?: return
+        if (g == 0L) return
+        commit(tracks.map { t -> t.copy(clips = t.clips.map { if (it.group == g) it.copy(group = 0L) else it }) })
+        tell("Ungrouped")
     }
 
     override fun onCleared() {
