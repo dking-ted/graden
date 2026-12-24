@@ -41,8 +41,8 @@ if(GRADEN_SOFTENC AND ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(softenc PRIVATE -Wl,-Bsymbolic -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,-z,max-page-size=16384 -s)
 endif()
 
-# The visual gyro's point tracker (vgyro_jni.cpp) and the camera tracker (camtrack_jni.cpp) on OpenCV 4.10.0 (Apache-2.0,
-# see third_party/opencv/LICENSE): core, imgproc, video, calib3d, features2d and flann, linked statically. scripts/fetch-opencv.sh puts them in third_party/opencv.
+# The visual gyro's point tracker (vgyro_jni.cpp) on OpenCV 4.10.0 (Apache-2.0, see third_party/opencv/LICENSE): only
+# core, imgproc and video, linked statically. scripts/fetch-opencv.sh puts them in third_party/opencv.
 # ARM only: OpenCV's x86 builds need Intel's IPP, which is not under a GPL-friendly licence (x86 is emulators only;
 # there Graden falls back to its own tracker).
 if(ANDROID_ABI MATCHES "arm")
