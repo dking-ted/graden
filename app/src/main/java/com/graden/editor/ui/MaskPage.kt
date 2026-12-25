@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,7 @@ fun MaskPage(vm: EditorViewModel) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AddTile("Rectangle", { ShapeGlyph(Mask.RECT) }) { vm.maskAdd(Mask.RECT) }
                     AddTile("Ellipse", { ShapeGlyph(Mask.ELLIPSE) }) { vm.maskAdd(Mask.ELLIPSE) }
+                    AddTile("Split", { Icon(Lucide.Scissors, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { addLibShape(vm, com.graden.editor.ShapeLib.splits.first(), aspect) }
                     AddTile("Free shape", { Icon(Lucide.Pencil, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { vm.maskAdd(Mask.PATH) }
                     AddTile(if (library) "Hide shapes" else "More shapes", { Icon(Lucide.Plus, null, tint = Palette.Text, modifier = Modifier.size(18.dp)) }) { library = !library }
                 }
@@ -176,6 +178,8 @@ fun MaskPage(vm: EditorViewModel) {
                     }
                 }
                 if (m != null) {
+                    if (!vm.maskPen) Text("Drag to move. Two fingers turn and resize.", color = Palette.TextDim, fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
                     Spacer(Modifier.height(8.dp))
                     // How it joins the masks before it
                     Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -327,6 +331,31 @@ private fun turned(m0: Mask, pos: Offset, w: Float, h: Float): Mask {
     return m0.copy(rot = deg)
 }
 
+/** [m] as two fingers leave it: what was midway between them at [from] is now at [to], turned and sized. */
+private fun pinched(m: Mask, from: Offset, to: Offset, zoom: Float, turnRad: Float, w: Float, h: Float): Mask {
+    val c = cos(turnRad)
+    val s = sin(turnRad)
+    fun moved(nx: Float, ny: Float): Offset {
+        val dx = (nx * w - from.x) * zoom
+        val dy = (ny * h - from.y) * zoom
+        return Offset((to.x + dx * c - dy * s) / w, (to.y + dx * s + dy * c) / h)
+    }
+    if (m.kind == Mask.PATH) {
+        val out = ArrayList<Float>(m.pts.size)
+        for (j in 0 until m.pts.size / 2) {
+            val q = moved(m.pts[j * 2], m.pts[j * 2 + 1])
+            out += q.x
+            out += q.y
+        }
+        return m.copy(pts = out)
+    }
+    val q = moved(m.cx, m.cy)
+    var deg = m.rot + Math.toDegrees(turnRad.toDouble()).toFloat()
+    while (deg > 180f) deg -= 360f
+    while (deg <= -180f) deg += 360f
+    return m.copy(cx = q.x, cy = q.y, hw = (m.hw * zoom).coerceIn(0.01f, 6f), hh = (m.hh * zoom).coerceIn(0.01f, 6f), rot = deg)
+}
+
 @Composable
 private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
     Canvas(
@@ -380,13 +409,54 @@ private fun MaskCanvas(vm: EditorViewModel, modifier: Modifier) {
                             idx = hit
                             vm.selectMask(hit)
                             hold = 1
+                        } else if (sel != null) {
+                            // A drag that starts anywhere else moves the chosen mask.
+                            hold = 1
                         }
                     }
                 }
                 val m0 = list.getOrNull(idx)
                 var moved = false
+                var two = false
+                var pair: Pair<PointerId, PointerId>? = null
+                var from1 = p0
+                var from2 = p0
+                var held: Mask? = null
                 while (true) {
                     val ev = awaitPointerEvent()
+                    val downs = ev.changes.filter { it.pressed }
+                    if (downs.size >= 2 && !vm.maskPen && idx in vm.maskDraft.indices) {
+                        // Two fingers move, turn and size the chosen mask together.
+                        two = true
+                        moved = true
+                        val a1 = downs[0]
+                        val a2 = downs[1]
+                        val now = Pair(a1.id, a2.id)
+                        if (pair != now) {
+                            pair = now
+                            from1 = a1.position
+                            from2 = a2.position
+                            held = vm.maskDraft[idx]
+                        } else {
+                            val was = from2 - from1
+                            val is_ = a2.position - a1.position
+                            val start = held
+                            if (start != null && was.getDistance() > 1f) {
+                                val e = pinched(
+                                    start, (from1 + from2) / 2f, (a1.position + a2.position) / 2f,
+                                    is_.getDistance() / was.getDistance(), atan2(is_.y, is_.x) - atan2(was.y, was.x), w, h,
+                                )
+                                vm.maskEdit(idx) { e }
+                            }
+                        }
+                        ev.changes.forEach { it.consume() }
+                        continue
+                    }
+                    if (two) {
+                        ev.changes.forEach { it.consume() }
+                        if (downs.isEmpty()) break
+                        continue
+                    }
                     val ch = ev.changes.firstOrNull() ?: break
                     if (!ch.pressed) break
                     val pos = ch.position
