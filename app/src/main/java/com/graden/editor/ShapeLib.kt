@@ -67,16 +67,19 @@ object ShapeLib {
 
     private val bolt = listOf(Pair(0.2f, -1f), Pair(-0.6f, 0.1f), Pair(-0.05f, 0.1f), Pair(-0.25f, 1f), Pair(0.65f, -0.2f), Pair(0.05f, -0.2f))
 
-    /** Splits: the picture cut by a straight line. Use Invert to keep the other side. */
+    /**
+     * Splits: the picture cut by a straight line. Their other sides lie far outside the picture, so the line can be
+     * dragged and turned with the fingers and only the cut ever shows. Invert keeps the other side.
+     */
     val splits = listOf(
-        Entry("Left half", true, listOf(Pair(-0.2f, -0.2f), Pair(0.5f, -0.2f), Pair(0.5f, 1.2f), Pair(-0.2f, 1.2f))),
-        Entry("Right half", true, listOf(Pair(0.5f, -0.2f), Pair(1.2f, -0.2f), Pair(1.2f, 1.2f), Pair(0.5f, 1.2f))),
-        Entry("Top half", true, listOf(Pair(-0.2f, -0.2f), Pair(1.2f, -0.2f), Pair(1.2f, 0.5f), Pair(-0.2f, 0.5f))),
-        Entry("Bottom half", true, listOf(Pair(-0.2f, 0.5f), Pair(1.2f, 0.5f), Pair(1.2f, 1.2f), Pair(-0.2f, 1.2f))),
-        Entry("Diagonal up", true, listOf(Pair(-0.2f, -0.2f), Pair(1.2f, -0.2f), Pair(-0.2f, 1.2f))),
-        Entry("Diagonal down", true, listOf(Pair(-0.2f, -0.2f), Pair(1.2f, 1.2f), Pair(-0.2f, 1.2f))),
-        Entry("Vertical band", true, listOf(Pair(0.33f, -0.2f), Pair(0.67f, -0.2f), Pair(0.67f, 1.2f), Pair(0.33f, 1.2f))),
-        Entry("Horizontal band", true, listOf(Pair(-0.2f, 0.33f), Pair(1.2f, 0.33f), Pair(1.2f, 0.67f), Pair(-0.2f, 0.67f))),
+        Entry("Split left", true, listOf(Pair(-3f, -3f), Pair(0.5f, -3f), Pair(0.5f, 4f), Pair(-3f, 4f))),
+        Entry("Split right", true, listOf(Pair(0.5f, -3f), Pair(4f, -3f), Pair(4f, 4f), Pair(0.5f, 4f))),
+        Entry("Split top", true, listOf(Pair(-3f, -3f), Pair(4f, -3f), Pair(4f, 0.5f), Pair(-3f, 0.5f))),
+        Entry("Split bottom", true, listOf(Pair(-3f, 0.5f), Pair(4f, 0.5f), Pair(4f, 4f), Pair(-3f, 4f))),
+        Entry("Slant up", true, listOf(Pair(-3f, -3f), Pair(4f, -3f), Pair(-3f, 4f))),
+        Entry("Slant down", true, listOf(Pair(-3f, -3f), Pair(4f, 4f), Pair(-3f, 4f))),
+        Entry("V band", true, listOf(Pair(0.33f, -3f), Pair(0.67f, -3f), Pair(0.67f, 4f), Pair(0.33f, 4f))),
+        Entry("H band", true, listOf(Pair(-3f, 0.33f), Pair(4f, 0.33f), Pair(4f, 0.67f), Pair(-3f, 0.67f))),
     )
 
     val basic = listOf(
