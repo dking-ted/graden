@@ -15,7 +15,7 @@ object KeyShader {
 
     const val GLSL = """
 // ---- key and mask --------------------------------------------------------------------------------
-uniform vec4 uK[48];
+uniform vec4 uK[68];
 uniform sampler2D uMatte;
 float gKeyA = 1.0;
 float gKeyC = 1.0;
@@ -79,10 +79,10 @@ float shapeEval() {
     float acc = uK[8].z > 0.5 ? 1.0 : 0.0;
     for (int s = 0; s < 3; s++) {
         if (float(s) >= uK[0].y) break;
-        vec4 h0 = uK[8 + s * 12];
-        vec4 h1 = uK[9 + s * 12];
-        vec4 h2 = uK[10 + s * 12];
-        float n = uK[11 + s * 12].x;
+        vec4 h0 = uK[8 + s * 20];
+        vec4 h1 = uK[9 + s * 20];
+        vec4 h2 = uK[10 + s * 20];
+        float n = uK[11 + s * 20].x;
         float sd = 1e3;
         if (h0.x < 1.5) {
             vec2 q = pa - h1.xy * ar;
@@ -93,13 +93,13 @@ float shapeEval() {
             if (h0.x < 0.5) sd = sdEllipse(q, r);
             else sd = sdRoundBox(q, r, h2.w * min(r.x, r.y));
         } else {
-            vec2 v0 = uK[12 + s * 12].xy * ar;
+            vec2 v0 = uK[12 + s * 20].xy * ar;
             float d = dot(pa - v0, pa - v0);
             float sg = 1.0;
-            for (int i = 0; i < 16; i++) {
+            for (int i = 0; i < 32; i++) {
                 if (float(i) >= n) break;
-                vec4 pv = uK[12 + s * 12 + i / 2];
-                vec4 nv = uK[12 + s * 12 + (i + 1) / 2];
+                vec4 pv = uK[12 + s * 20 + i / 2];
+                vec4 nv = uK[12 + s * 20 + (i + 1) / 2];
                 vec2 a = (i - (i / 2) * 2 == 0 ? pv.xy : pv.zw) * ar;
                 vec2 b = (float(i + 1) >= n) ? v0 : ((i + 1) - ((i + 1) / 2) * 2 == 0 ? nv.xy : nv.zw) * ar;
                 vec2 e = b - a;
