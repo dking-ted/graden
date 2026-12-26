@@ -316,7 +316,6 @@ fun EditorScreen(vm: EditorViewModel) {
                     Page.COLOR -> ColorTopBar(vm)
                     Page.STAB -> StabTopBar(vm)
                     Page.CINEMA -> CinemaTopBar(vm)
-                    Page.KEY -> KeyTopBar(vm)
                     Page.SOUND -> SoundTopBar(vm)
                     Page.EDIT -> HostBar(vm, soon, onClose = { vm.closeProject() }, onSettings = { settingsOpen = true })
                 }
@@ -327,7 +326,6 @@ fun EditorScreen(vm: EditorViewModel) {
                 Page.COLOR -> ColorBody(vm, Modifier.weight(1f))
                 Page.STAB -> StabBody(vm, Modifier.weight(1f))
                 Page.CINEMA -> CinemaBody(vm, Modifier.weight(1f))
-                Page.KEY -> KeyBody(vm, Modifier.weight(1f))
                 Page.SOUND -> SoundBody(vm, soon, Modifier.fillMaxWidth().weight(1f))
                 Page.EDIT -> EditBody(vm, soon) { timelineBounds = it }
             }
@@ -363,7 +361,7 @@ fun EditorScreen(vm: EditorViewModel) {
             SideEffect { vm.timelineCompact = w > h }
             SideEffect {
                 val modes = nowPage != Page.EDIT
-                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA || nowPage == Page.KEY
+                val pages = nowPage == Page.STAB || nowPage == Page.CINEMA
                 mediaDocked = (shape == EditorLayout.STUDIO && !pages) || ((shape == EditorLayout.SIDE || shape == EditorLayout.TALL) && !modes)
             }
             LaunchedEffect(shape) { android.util.Log.i("GradenLayout", "$shape ${w.value.toInt()}x${h.value.toInt()} dp") }
@@ -382,7 +380,7 @@ fun EditorScreen(vm: EditorViewModel) {
             androidx.compose.runtime.CompositionLocalProvider(LocalPage provides page, LocalPageScope provides this, LocalPreviewStage provides stage) {
             val modes = page != Page.EDIT
             // Stabilize and Cinema bring their own page; Color opens in the tablet layout's side panel instead.
-            val pages = page == Page.STAB || page == Page.CINEMA || page == Page.KEY
+            val pages = page == Page.STAB || page == Page.CINEMA
             when (shape) {
                 // Upright phones and tablets: rounded cards on a darker ground, so the picture, the timeline and the
                 // tools (or an open page) each read as their own part.
@@ -1053,7 +1051,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 it.setLook(vm.gradeFor(top), topAspect, vm.meta.scaling == "Fill", vm.cmFor(top, native = true), vm.layersFor(top))
                 it.setStab(vm.stabFor(top)) { _ -> vm.stabStillUs(top) }
                 it.cinema = vm.cinemaFor(top)
-                it.keying = vm.keyFor(top)
+                it.lens = vm.lensFor(top)
             },
         )
         // Proxy scrub frame, drawn over the players only while scrubbing or trimming.
@@ -1092,7 +1090,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
                 // The scrub decoder stamps each frame with its own time.
                 it.setStab(vm.stabFor(sc)) { ns -> ns / 1000L }
                 it.cinema = vm.cinemaFor(sc)
-                it.keying = vm.keyFor(sc)
+                it.lens = vm.lensFor(sc)
             },
         )
         // Texts over the top picture, drawn as the export draws them (same size against the frame).
@@ -1101,7 +1099,7 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         val scopeKey by remember { derivedStateOf { vm.scopeKey() } }
         SideEffect { GradeGl.scopeTag = scopeKey }
         // Touching the canvas: select, move, resize, turn and crop pictures. Not while grading.
-        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && !vm.trackOpen && !vm.keyOpen && vm.soundClipId == null) CanvasOverlay(vm)
+        if (!full && !vm.colorOpen && !vm.stabOpen && !vm.cinemaOpen && vm.soundClipId == null) CanvasOverlay(vm)
     }
         // Details of the picture on screen: opened from the "i" in the top bar; nothing sits on the canvas otherwise.
         val infoOpen = vm.infoOpen
@@ -1198,8 +1196,6 @@ private fun PreviewArea(vm: EditorViewModel, area: Modifier, areaAspect: Float, 
         if (vm.colorOpen && vm.wipe >= 0f) WipeLine(vm)
         if (vm.colorOpen && vm.secondaryOverlay) SecondaryOverlay(vm)
         if (vm.cinemaOpen) { CinemaOverlay(vm); CinemaPeek(vm) }
-        if (vm.trackOpen) TrackerOverlay(vm)
-        if (vm.keyOpen) KeyOverlay(vm)
     }
 }
 
@@ -1332,29 +1328,25 @@ private fun TextLayer(vm: EditorViewModel, t: com.graden.editor.Track) {
         if (p3 == null) {
             drawIntoCanvas { c -> com.graden.editor.CaptionRender.draw(c.nativeCanvas, cap, area, demo ?: (us - clip.startUs), clip.durationUs) }
         } else {
-            // A 3D text: drawn flat into a picture (finer when the camera is near it, so it stays sharp), then laid on a
-            // fine grid whose points are placed by the camera.
+            // A 3D text: drawn flat into a picture, then laid on a fine grid whose points are placed by the camera.
+            val bw = size.width.toInt().coerceAtLeast(1)
+            val bh = size.height.toInt().coerceAtLeast(1)
+            val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
+                ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
+            bmp.eraseColor(0)
+            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, demo ?: (us - clip.startUs), clip.durationUs)
             val pc = com.graden.editor.CaptionRender.centre(cap, area)
             if (pc != null) {
-                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f + p3.x * size.width, pc.y - size.height / 2f + p3.y * size.height, p3.depth, p3.rx, p3.ry, p3.rz)
-                val fade = fr.fade()
-                val sharp = kotlin.math.ceil(((fr.pose()?.k ?: 1f).coerceIn(1f, 2.5f) * 2f).toDouble()).toFloat() / 2f
-                val bw = (size.width * sharp).toInt().coerceAtLeast(1)
-                val bh = (size.height * sharp).toInt().coerceAtLeast(1)
-                val bmp = holder[0]?.takeIf { it.width == bw && it.height == bh }
-                    ?: android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888).also { holder[0]?.recycle(); holder[0] = it }
-                bmp.eraseColor(0)
-                val bc = android.graphics.Canvas(bmp)
-                bc.scale(sharp, sharp)
-                com.graden.editor.CaptionRender.draw(bc, cap, area, demo ?: (us - clip.startUs), clip.durationUs)
+                val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(us), pc.x - size.width / 2f, pc.y - size.height / 2f, p3.depth, p3.rx, p3.ry, 0f)
                 val n = 12
                 val verts = FloatArray((n + 1) * (n + 1) * 2)
                 var seen = true
                 for (j in 0..n) for (i in 0..n) {
-                    if (!fr.point(size.width * i / n.toFloat() - pc.x, size.height * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
+                    if (!fr.point(bw * i / n.toFloat() - pc.x, bh * j / n.toFloat() - pc.y, verts, (j * (n + 1) + i) * 2)) seen = false
                 }
+                val fade = fr.fade()
                 if (seen && fade > 0.003f) {
-                    val paint = android.graphics.Paint().apply { isFilterBitmap = true; alpha = (fade * 255f).toInt().coerceIn(0, 255) }
+                    val paint = android.graphics.Paint().apply { alpha = (fade * 255f).toInt().coerceIn(0, 255) }
                     drawIntoCanvas { c -> c.nativeCanvas.drawBitmapMesh(bmp, n, n, verts, 0, null, 0, paint) }
                 }
             }
@@ -1456,7 +1448,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         // (the export is exact, with perspective across the picture).
                         val p3 = shownClip?.p3
                         if (p3 != null && look == null) {
-                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), (tf.x + p3.x) * size.width, (tf.y + p3.y) * size.height, p3.depth, p3.rx, p3.ry, tf.rot + p3.rz)
+                            val fr = com.graden.editor.Scene3D.Frame3(size.width, size.height, vm.meta.cam.at(vm.playheadUs), tf.x * size.width, tf.y * size.height, p3.depth, p3.rx, p3.ry, tf.rot)
                             val po = fr.pose()
                             if (po == null) alpha = 0.004f
                             else {
@@ -1487,7 +1479,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                         val clipNow = shownClip
                         it.setStab(vm.stabFor(clipNow)) { ns -> lp.frameForStamp(k, ns) ?: vm.stabStillUs(clipNow) }
                         it.cinema = vm.cinemaFor(clipNow)
-                        it.keying = vm.keyFor(clipNow)
+                        it.lens = vm.lensFor(clipNow)
                     },
                 )
             }
@@ -1525,7 +1517,7 @@ private fun LaneLayers(vm: EditorViewModel, t: com.graden.editor.Track) {
                     it.setDetail(zoomOf(here, centre), restAsset?.width ?: 0, shownFracOf(restAspect, (vm.meta.width.toFloat() / vm.meta.height.coerceAtLeast(1)), vm.meta.scaling == "Fill"))
                     it.setStab(vm.stabFor(here)) { _ -> vm.stabStillUs(here) }
                     it.cinema = vm.cinemaFor(here)
-                    it.keying = vm.keyFor(here)
+                    it.lens = vm.lensFor(here)
                 },
             )
         }
@@ -2235,8 +2227,7 @@ private fun ToolItems(vm: EditorViewModel, soon: (String) -> Unit) {
         // The exact frame under the playhead, held for 1.5 s right after this clip on its layer.
         if (video) Tool(Lucide.Pause, if (vm.stillBusy) "Freezing…" else "Freeze", enabled = !vm.stillBusy) { vm.freezeFrame() }
         if (video) Tool(Lucide.Aperture, "Cinema DOF", tinted = true, width = 70.dp) { vm.openCinema() }
-        if (video) Tool(Lucide.Activity, "Track camera", tinted = true, width = 70.dp) { vm.openTracker() }
-        if (picture) Tool(Lucide.Wand, "Key & Mask", tinted = true, width = 72.dp) { vm.openKey() }
+        Tool(Lucide.Horizon, "Lens", tinted = true) { vm.openLens() }
         Tool(Lucide.AnimIn, "Animation", width = 64.dp) { vm.selectedClipId?.let { vm.openFx(it, EditorViewModel.FxSlot.IN) } }
     }
     if (sound) Tool(Lucide.AudioLines, "Sound", tinted = true) { vm.openSound() }
