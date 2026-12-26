@@ -266,6 +266,15 @@ class CinemaGl(private val context: Context) {
         return outTex
     }
 
+    /** The depth map drawn with the last frame (a texture; 0: none), for the Lens pass that follows. */
+    val depthTexture: Int get() = if (loaded != null && depthTex != 0) depthTex else 0
+
+    /** The same depth map as numbers, or null. */
+    fun depthMap(): LensDepth? {
+        val r = loaded ?: return null
+        return runCatching { val m = r.maps(loadedIndex); LensDepth(m.values, m.width, m.height) }.getOrNull()
+    }
+
     fun release() {
         if (outTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(outTex), 0); GLES20.glDeleteFramebuffers(1, intArrayOf(outFbo), 0) }
         if (depthTex != 0) GLES20.glDeleteTextures(2, intArrayOf(depthTex, fgTex), 0)
