@@ -845,29 +845,13 @@ class Compositor(private val context: Context, private val project: ExportProjec
         val area = com.graden.editor.CaptionRender.videoRect(project.tracks, project.assets, project.hidden, us, cw.toFloat(), ch.toFloat(), project.meta.scaling == "Fill")
         val into = us - clip.startUs
         val moving = com.graden.editor.TextAnim.moving(cap, into, clip.durationUs)
-        // A 3D text is drawn finer when the camera is near it, so it stays sharp as it grows on the screen.
-        val p3 = clip.p3
-        var fr3: com.graden.editor.Scene3D.Frame3? = null
-        var pc3: android.graphics.PointF? = null
-        var s3 = 1f
-        if (p3 != null) {
-            pc3 = com.graden.editor.CaptionRender.centre(cap, area)
-            if (pc3 != null) {
-                val fw0 = cw.toFloat(); val fh0 = ch.toFloat()
-                fr3 = com.graden.editor.Scene3D.Frame3(fw0, fh0, project.meta.cam.at(us), pc3.x - fw0 / 2f + p3.x * fw0, pc3.y - fh0 / 2f + p3.y * fh0, p3.depth, p3.rx, p3.ry, p3.rz)
-                val lim = minOf(3f, Math.sqrt(14_000_000.0 / (fw0 * fh0)).toFloat(), 4096f / maxOf(fw0, fh0))
-                s3 = Math.ceil((fr3.pose()?.k ?: 1f).coerceIn(1f, maxOf(1f, lim)).toDouble() * 2.0).toFloat() / 2f
-            }
-        }
-        val bw3 = (cw * s3).toInt()
-        val bh3 = (ch * s3).toInt()
-        val key = cap.hashCode().toString() + "@" + area.toShortString() + (if (moving) "#$into" else "") + "x$s3"
+        val key = cap.hashCode().toString() + "@" + area.toShortString() + (if (moving) "#$into" else "")
         val tt = textTex.getOrPut(t.id) { TextTex() }
         if (key != tt.key || tt.tex == 0) {
             // One picture per lane, cleared and drawn again, so an animating text doesn't make a new one every frame.
-            val bmp = tt.bmp?.takeIf { it.width == bw3 && it.height == bh3 } ?: android.graphics.Bitmap.createBitmap(bw3, bh3, android.graphics.Bitmap.Config.ARGB_8888).also { tt.bmp?.recycle(); tt.bmp = it }
+            val bmp = tt.bmp?.takeIf { it.width == cw && it.height == ch } ?: android.graphics.Bitmap.createBitmap(cw, ch, android.graphics.Bitmap.Config.ARGB_8888).also { tt.bmp?.recycle(); tt.bmp = it }
             bmp.eraseColor(0)
-            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp).also { if (s3 != 1f) it.scale(s3, s3) }, cap, area, into, clip.durationUs)
+            com.graden.editor.CaptionRender.draw(android.graphics.Canvas(bmp), cap, area, into, clip.durationUs)
             if (tt.tex == 0) tt.tex = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tt.tex)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -881,11 +865,12 @@ class Compositor(private val context: Context, private val project: ExportProjec
         var prog = captionProg
         var m3: FloatArray? = null
         var fade3 = 1f
+        val p3 = clip.p3
         if (p3 != null) {
-            val pc = pc3
-            val fr = fr3
-            if (pc != null && fr != null) {
+            val pc = com.graden.editor.CaptionRender.centre(cap, area)
+            if (pc != null) {
                 val fw = cw.toFloat(); val fh = ch.toFloat()
+                val fr = com.graden.editor.Scene3D.Frame3(fw, fh, project.meta.cam.at(us), pc.x - fw / 2f, pc.y - fh / 2f, p3.depth, p3.rx, p3.ry, 0f)
                 val src = floatArrayOf(0f, 0f, fw, 0f, fw, fh, 0f, fh)
                 val dst = FloatArray(8)
                 var seen = true
@@ -922,7 +907,6 @@ class Compositor(private val context: Context, private val project: ExportProjec
 
     private val stabTmp = FloatArray(9)
     private val stabGl = com.graden.editor.StabGl()
-    private val keyGl = com.graden.editor.KeyGl()
 
     // Blend modes other than Normal: the layer is drawn on its own, then laid over a copy of what is under it by a shader
     // with the same formulas as Android's blend modes (which the preview uses).
@@ -1039,7 +1023,17 @@ class Compositor(private val context: Context, private val project: ExportProjec
         val raw = sourceTexture(p, us, shownW, shownH) ?: return
         // Cinema: the lens goes on the frame first, at full resolution.
         val cine = project.cinema[p.clip.id]?.takeIf { !a.isImage }
-        val src = if (cine == null) raw else copies[p.clip.id]?.let { c -> cinemaGl.render(raw, c[2], c[3], true, cine, srcAt(p, us), true, 0) } ?: raw
+        val src0 = if (cine == null) raw else copies[p.clip.id]?.let { c -> cinemaGl.render(raw, c[2], c[3], true, cine, srcAt(p, us), true, 0) } ?: raw
+        // Lens: the camera and lens effects go on after Cinema, on the same frame at the same size.
+        val lensFx = p.clip.lens?.takeIf { it.active }
+        val src = if (lensFx == null) src0 else {
+            val size = if (a.isImage) images[a.id]?.let { intArrayOf(it[1], it[2]) } else copies[p.clip.id]?.let { intArrayOf(it[2], it[3]) }
+            val lensUs = if (a.isImage) p.played.srcAt(us - p.played.startUs) else srcAt(p, us)
+            if (size == null) src0 else lensGl.render(
+                src0, size[0], size[1], true, lensFx, lensUs, true, tenBit || p.clip.id in project.deep,
+                if (cine != null) cinemaGl.depthTexture else 0, if (cine != null) cinemaGl.depthMap() else null,
+            )
+        }
 
         // Local (canvas) point q to canvas: c + t + R·S·(q - c).
         val cx = cw / 2f
@@ -1055,7 +1049,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
         var fade3 = 1f
         val m = if (p3 == null) flat else {
             // A 3D layer: the picture's rectangle placed by the layer and the camera, drawn with perspective.
-            val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx + p3.x * cw, ty + p3.y * ch, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat() + p3.rz)
+            val fr = com.graden.editor.Scene3D.Frame3(cw, ch, project.meta.cam.at(us), tx, ty, p3.depth, p3.rx, p3.ry, Math.toDegrees(rot).toFloat())
             val quadSrc = floatArrayOf(bx, by, bx + bw, by, bx + bw, by + bh, bx, by + bh)
             val quadDst = FloatArray(8)
             var seen = true
@@ -1083,20 +1077,12 @@ class Compositor(private val context: Context, private val project: ExportProjec
             GLES20.glUniform3f(u("uCircle"), 0f, 0f, -1f)
         }
         GLES20.glUniform1f(u("uAlpha"), alpha * fade3)
-        // The masks apply to the finished picture only, not to the blurred copy the glow is made from.
-        GLES20.glUniform1f(u("uMaskOn"), 0f)
         val g = p.clip.grade
         GLES20.glUniform1f(u("uOn"), if (g.isIdentity) 0f else 1f)
         com.graden.editor.ColorPipe.set(gradeProg, project.pipes[p.clip.id] ?: noPipe)
         val stab = project.stabs[p.clip.id]?.takeIf { !a.isImage }
         val stabI = stab?.at(srcAt(p, us), stabTmp) ?: -1
         stabGl.set(gradeProg, stab, stabI, stabTmp)
-        run {
-            val kfx = p.clip.key?.takeIf { it.active }
-            val kUs = srcAt(p, us)
-            val kFrame = if (kfx != null && kfx.magic.ready) keyGl.matte(kfx.magic.id, kUs) else null
-            keyGl.set(gradeProg, kfx, kUs, (shownW / shownH.coerceAtLeast(1f)), kFrame)
-        }
         var layers = project.layers[p.clip.id] ?: com.graden.editor.LayerPack.EXPORT_NONE
         GLES20.glUniform1f(u("uTime"), us / 1e6f)
         GLES20.glUniform4fv(u("uG"), 9, g.uniforms(), 0)
@@ -1139,17 +1125,9 @@ class Compositor(private val context: Context, private val project: ExportProjec
         GLES20.glUniform4fv(u("uL"), com.graden.editor.LayerPack.SIZE, layers, 0)
         ex.bindGlow(gradeProg, needGlow, outW, outH)
         ex.bindHistory(gradeProg, keep)
-        val maskTex = maskTexture(p, aspect)
-        if (maskTex != 0) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE11)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
-            GLES20.glUniform1i(u("uMask"), 11)
-            GLES20.glUniform1f(u("uMaskOn"), 1f)
-        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, src)
         drawQuad(gradeProg)
-        if (maskTex != 0) GLES20.glUniform1f(u("uMaskOn"), 0f)
         // This frame, as read in, joins the clip's history.
         if (keep > 0) copies[p.clip.id]?.let { c ->
             val blend = GLES20.glIsEnabled(GLES20.GL_BLEND)
@@ -1170,25 +1148,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
     }
 
     private val cinemaGl by lazy { com.graden.editor.CinemaGl(context) }
-
-    /** Per clip: the texture holding its masks, and which masks (and picture shape) it was drawn for. */
-    private class MaskTex(var tex: Int = 0, var key: Int = 0)
-    private val maskTexes = HashMap<Long, MaskTex>()
-
-    /** The clip's masks as a texture, drawn at up to 2048 px on the long side (0: the clip has no mask on). */
-    private fun maskTexture(p: Pic, aspect: Float): Int {
-        if (p.clip.masks.none { it.on }) return 0
-        val key = java.util.Objects.hash(p.clip.masks, Math.round(aspect * 1000f))
-        val e = maskTexes.getOrPut(p.clip.id) { MaskTex() }
-        if (e.tex == 0 || e.key != key) {
-            val (mw, mh) = com.graden.editor.MaskRaster.size(aspect, 2048)
-            val bmp = runCatching { com.graden.editor.MaskRaster.render(p.clip.masks, mw, mh) }.getOrNull() ?: return 0
-            e.tex = com.graden.editor.MaskGl.upload(e.tex, bmp)
-            e.key = key
-            bmp.recycle()
-        }
-        return e.tex
-    }
+    private val lensGl by lazy { com.graden.editor.LensGl(context) }
 
     /** Per clip: its glow copy, history and deflicker state. */
     private val extras = HashMap<Long, com.graden.editor.FrameExtras>()
@@ -1288,6 +1248,7 @@ class Compositor(private val context: Context, private val project: ExportProjec
 
     fun release() {
         runCatching { cinemaGl.release() }
+        runCatching { lensGl.release() }
         project.cinema.values.forEach { it.close() }
         textTex.values.forEach { it.bmp?.recycle() }
         textTex.clear()
@@ -1352,8 +1313,6 @@ uniform vec4 uCrop;
 uniform vec4 uClip;
 uniform vec3 uCircle;
 uniform float uAlpha;
-uniform sampler2D uMask;
-uniform float uMaskOn;
 """ + body + """
 float edge(vec4 r, vec2 p, float aa) {
     float d = min(min(p.x - r.x, r.z - p.x), min(p.y - r.y, r.w - p.y));
@@ -1367,10 +1326,8 @@ void main() {
     if (cover <= 0.0) discard;
     vUv = (p - uBase.xy) / (uBase.zw - uBase.xy);
     vec4 c = gradeMain();
-    // The clip's masks: coverage of the picture as it is before being placed (top row first, like the picture).
-    float mk = uMaskOn > 0.5 ? texture2D(uMask, vUv).a : 1.0;
     // The grade gives premultiplied colour (a chroma key makes it see-through).
-    gl_FragColor = c * (uAlpha * cover * mk);
+    gl_FragColor = c * (uAlpha * cover);
 }
 """
         }
