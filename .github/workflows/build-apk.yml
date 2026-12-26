@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
 
+# Lets the build put the files from update.zip in place and save them to the repo.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -12,6 +16,25 @@ jobs:
       GRADLE_OPTS: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
     steps:
       - uses: actions/checkout@v4
+      # An update.zip uploaded to the top of the repo is unpacked into place, committed, and removed; then this same run
+      # builds the result. (The phone may call it "update (1).zip": that is fine.)
+      - name: Apply update.zip
+        run: |
+          shopt -s nullglob
+          zips=(update*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "No update.zip, building as it is"; exit 0; fi
+          newest=""
+          for z in "${zips[@]}"; do
+            if [ -z "$newest" ] || [ "$(git log -1 --format=%ct -- "$z")" -ge "$(git log -1 --format=%ct -- "$newest")" ]; then newest="$z"; fi
+          done
+          echo "Applying $newest"
+          unzip -o "$newest" -d . -x ".github/*"
+          rm -f "${zips[@]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply $newest"
+          git push
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -65,3 +88,4 @@ jobs:
         with:
           name: graden-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          
