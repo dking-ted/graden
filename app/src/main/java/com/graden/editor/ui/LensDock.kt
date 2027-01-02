@@ -114,6 +114,7 @@ private fun EffectPanel(vm: EditorViewModel, clip: Clip, effect: LensEffect, kin
             color = if (scanned) Palette.Accent else Palette.TextDim, fontSize = 11.sp, lineHeight = 14.sp,
             modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 4.dp),
         )
+        if (scanned && kind.spec("focusMode") != null) RackRow(vm, clip, effect, srcNow)
         if (!scanned && progress == null) Row(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) { LChip("Scan clip") { vm.lensScanClip() } }
     }
     for (spec in kind.specs) if (spec.showIf?.invoke(effect) != false) SpecRow(vm, clip, effect, spec, srcNow)
@@ -180,6 +181,31 @@ private fun SpecRow(vm: EditorViewModel, clip: Clip, effect: LensEffect, spec: L
             textAlign = TextAlign.Center,
             modifier = Modifier.width(34.dp).clickable { change(if (here) p.withoutKey(srcNow) else p.withKey(srcNow, value)) },
         )
+    }
+}
+
+/** Rack focus: put the playhead somewhere, tap what should be sharp there; focus glides between these keyframes. */
+@Composable
+private fun RackRow(vm: EditorViewModel, clip: Clip, effect: LensEffect, srcNow: Long) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun key(v: Float) = vm.lensEdit { l ->
+        val e = l?.get(effect.kind) ?: effect
+        l?.put(e.with("focusMode", LensParam(com.graden.editor.LensScan.FOCUS_RACK.toFloat())).with("pull", e.param("pull").withKey(srcNow, v)))
+    }
+    LNote("Rack focus: move the playhead, then tap what should be sharp at that moment.")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LChip("◆ Near") { key(1f) }
+        LChip("◆ Middle") { key(0.5f) }
+        LChip("◆ Far") { key(0f) }
+        LChip("◆ Subject") {
+            val lens = vm.lensFor(clip)
+            val frame = lens?.let { com.graden.editor.LensScan.frame(context, it.uri, it, srcNow, false) {} }
+            if (frame == null) vm.say("Scan is still loading, tap again")
+            else {
+                val far = frame.depth.level(0.08f); val near = frame.depth.level(0.93f)
+                key(((frame.d - far) / (near - far).coerceAtLeast(0.01f)).coerceIn(0f, 1f))
+            }
+        }
     }
 }
 

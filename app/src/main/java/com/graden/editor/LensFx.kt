@@ -127,6 +127,31 @@ object LensKinds {
             t("at", "Starts at"), f("duration", "Duration", 0.05f, 1.5f, 0.3f, 2, "s"), f("distance", "Distance", 0.2f, 3f, 1.3f, 2, " screens"),
             f("dir", "Direction", 0f, 360f, 0f, 0, "°"), c("phase", "Swing", listOf("In (arrives)", "Out (leaves)", "Out and back"), 2), f("blur", "Motion blur", 0f, 1f, 0.85f),
         )),
+        LensKind("move", "Camera move", GROUP_CAMERA, "Truck, pedestal, roll, slide, drift, tracking and reframing: pick a move, then change its start, end and timing. The camera moves inside the frame, so tracking and reframing need the zoom. Following the subject needs the clip scanned.", listOf(
+            t("at", "Starts at"), f("duration", "Duration", 0.3f, 20f, 5f, 1, "s"), f("ease", "Ease in and out", 0f, 1f, 0.8f),
+            c("follow", "Follow subject", listOf("No", "Across", "Up-down", "Both")),
+            f("x0", "Start X", 0f, 1f, 0.75f), f("y0", "Start Y", 0f, 1f, 0.5f), f("z0", "Start zoom", 1f, 2.5f, 1.35f, 2, "×"), f("r0", "Start roll", -45f, 45f, 0f, 1, "°"),
+            f("x1", "End X", 0f, 1f, 0.25f), f("y1", "End Y", 0f, 1f, 0.5f), f("z1", "End zoom", 1f, 2.5f, 1.35f, 2, "×"), f("r1", "End roll", -45f, 45f, 0f, 1, "°"),
+        ), listOf(
+            LensPreset("Truck left", mapOf("x0" to 0.75f, "y0" to 0.5f, "z0" to 1.35f, "x1" to 0.25f, "y1" to 0.5f, "z1" to 1.35f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Truck right", mapOf("x0" to 0.25f, "y0" to 0.5f, "z0" to 1.35f, "x1" to 0.75f, "y1" to 0.5f, "z1" to 1.35f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Pedestal up", mapOf("x0" to 0.5f, "y0" to 0.75f, "z0" to 1.35f, "x1" to 0.5f, "y1" to 0.25f, "z1" to 1.35f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Pedestal down", mapOf("x0" to 0.5f, "y0" to 0.25f, "z0" to 1.35f, "x1" to 0.5f, "y1" to 0.75f, "z1" to 1.35f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Camera roll", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.0f, "x1" to 0.5f, "y1" to 0.5f, "z1" to 1.0f, "r0" to 0.0f, "r1" to 15.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Smooth cinematic zoom", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.0f, "x1" to 0.5f, "y1" to 0.45f, "z1" to 1.35f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 8.0f, "ease" to 1.0f)),
+            LensPreset("Lateral tracking", mapOf("x0" to 0.35f, "y0" to 0.5f, "z0" to 1.4f, "x1" to 0.65f, "y1" to 0.5f, "z1" to 1.4f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 1.0f, "duration" to 5.0f, "ease" to 0.0f)),
+            LensPreset("Vertical tracking", mapOf("x0" to 0.5f, "y0" to 0.35f, "z0" to 1.4f, "x1" to 0.5f, "y1" to 0.65f, "z1" to 1.4f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 2.0f, "duration" to 5.0f, "ease" to 0.0f)),
+            LensPreset("Diagonal move", mapOf("x0" to 0.25f, "y0" to 0.75f, "z0" to 1.4f, "x1" to 0.75f, "y1" to 0.25f, "z1" to 1.4f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Subject-centred reframing", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.1f, "x1" to 0.5f, "y1" to 0.5f, "z1" to 1.45f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 3.0f, "duration" to 2.0f, "ease" to 1.0f)),
+            LensPreset("Cinematic reframing", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.12f, "x1" to 0.36f, "y1" to 0.42f, "z1" to 1.3f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 6.0f, "ease" to 1.0f)),
+            LensPreset("Edge-to-edge slide", mapOf("x0" to 0.0f, "y0" to 0.5f, "z0" to 1.6f, "x1" to 1.0f, "y1" to 0.5f, "z1" to 1.6f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Slow camera drift", mapOf("x0" to 0.46f, "y0" to 0.48f, "z0" to 1.1f, "x1" to 0.54f, "y1" to 0.52f, "z1" to 1.14f, "r0" to -0.6f, "r1" to 0.6f, "follow" to 0.0f, "duration" to 15.0f, "ease" to 0.0f)),
+            LensPreset("Dynamic repositioning", mapOf("x0" to 0.25f, "y0" to 0.6f, "z0" to 1.5f, "x1" to 0.7f, "y1" to 0.4f, "z1" to 1.25f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 1.0f, "ease" to 1.0f)),
+            LensPreset("Centre to corner", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.1f, "x1" to 0.85f, "y1" to 0.15f, "z1" to 1.6f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Corner to centre", mapOf("x0" to 0.15f, "y0" to 0.85f, "z0" to 1.6f, "x1" to 0.5f, "y1" to 0.5f, "z1" to 1.1f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 0.0f, "duration" to 5.0f, "ease" to 0.8f)),
+            LensPreset("Forward tracking", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.0f, "x1" to 0.5f, "y1" to 0.5f, "z1" to 1.5f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 3.0f, "duration" to 6.0f, "ease" to 0.5f)),
+            LensPreset("Reverse tracking", mapOf("x0" to 0.5f, "y0" to 0.5f, "z0" to 1.5f, "x1" to 0.5f, "y1" to 0.5f, "z1" to 1.0f, "r0" to 0.0f, "r1" to 0.0f, "follow" to 3.0f, "duration" to 6.0f, "ease" to 0.5f)),
+        ), true),
         LensKind("push", "Slow push", GROUP_CAMERA, "A steady creep in toward a point (or out from it) over the time you choose.", listOf(
             t("at", "Starts at"), f("duration", "Duration", 0.5f, 20f, 5f, 1, "s"), f("amount", "Zoom", 1.05f, 2f, 1.25f, 2, "×"),
             c("dirZ", "Direction", listOf("In", "Out")), f("cx", "Toward X", 0f, 1f, 0.5f), f("cy", "Toward Y", 0f, 1f, 0.5f),
@@ -375,7 +400,7 @@ object LensEval {
         return (c * ln(1f + u) - ln(1f + u / zr))
     }
 
-    private fun pose(lens: Lens, us: Long, aspect: Float, o: Pose) {
+    private fun pose(lens: Lens, us: Long, aspect: Float, o: Pose, sx: Float? = null, sy: Float? = null) {
         for (e in lens.fx) {
             if (!e.on) continue
             when (e.kind) {
@@ -384,6 +409,22 @@ object LensEval {
                 "whip" -> whip(e, us, aspect, o)
                 "crash" -> crash(e, us, o)
                 "dutch" -> o.roll += rad(e.v("angle", us))
+                "move" -> {
+                    val p = ((us / 1e6 - e.v("at", us)) / e.v("duration", us).coerceAtLeast(0.1f)).toFloat().coerceIn(0f, 1f)
+                    val k = p + (smooth(p) - p) * e.v("ease", us)
+                    fun mix(a: String, b: String) = e.v(a, us) + (e.v(b, us) - e.v(a, us)) * k
+                    val follow = e.v("follow", us).toInt()
+                    val x = if (follow and 1 != 0 && sx != null) sx else mix("x0", "x1")
+                    val y = if (follow and 2 != 0 && sy != null) sy else mix("y0", "y1")
+                    val z = mix("z0", "z1").coerceAtLeast(1f)
+                    val r = rad(mix("r0", "r1"))
+                    // A rolled picture is enlarged just enough to leave no empty corners.
+                    val zc = z * (cos(abs(r)) + sin(abs(r)) * max(aspect, 1f / aspect))
+                    val room = 0.5f * (1f - 1f / z)
+                    o.lnz += ln(zc); o.roll += r
+                    o.dx -= zc * (x - 0.5f).coerceIn(-room, room) * aspect
+                    o.dy -= zc * (y - 0.5f).coerceIn(-room, room)
+                }
                 "push" -> {
                     val p = smooth(((us / 1e6 - e.v("at", us)) / e.v("duration", us).coerceAtLeast(0.1f)).toFloat())
                     val from = if (e.v("dirZ", us) < 0.5f) p else 1f - p
@@ -427,7 +468,7 @@ object LensEval {
         s.aspect = aspect
         // Pose now, and a hair either side, for the movement's speed (motion blur, rolling shutter).
         val h = 8_333L
-        val now = Pose(); pose(lens, us, aspect, now)
+        val now = Pose(); pose(lens, us, aspect, now, env.subjectX, env.subjectY)
         var mirror = false
         var fitShift = 0f; var fitRoll = 0f
         var shutterMx = 0f; var shutterMy = 0f; var zl = 0f
@@ -452,7 +493,7 @@ object LensEval {
 
         // Motion blur and rolling shutter follow how fast the camera moves.
         val a = Pose(); val b = Pose()
-        pose(lens, us - h, aspect, a); pose(lens, us + h, aspect, b)
+        pose(lens, us - h, aspect, a, env.subjectX, env.subjectY); pose(lens, us + h, aspect, b, env.subjectX, env.subjectY)
         val inv = 1f / (2f * h / 1e6f)
         val vx = (b.dx - a.dx) * inv; val vy = (b.dy - a.dy) * inv
         for (e in lens.fx) {

@@ -148,6 +148,8 @@ public final class AiEngine implements AutoCloseable {
     /** Matting, in frame order, after that frame's depth stage. The original's cut reset happens here, on the same frame. */
     /** Object detection, in frame order: its own pipeline stage, so it never holds up depth or matting. */
     public void detectStage(Bitmap input,Maps result) throws Exception {if(detectClock++%detectEvery==0||result.cut)lastBoxes=detect(input);result.boxes=lastBoxes;}
+    /** A lens scan: depth and subjects only, reused and detected less often. */
+    public void quick(){holdMax=Math.max(holdMax,3);detectEvery=Math.max(detectEvery,4);}
     public void matteStage(Bitmap input,boolean hair,Maps result) throws Exception {
         if(result.cut&&matte!=null)matte.forget();
         int dw=result.width,dh=result.height;float[] values=result.values;

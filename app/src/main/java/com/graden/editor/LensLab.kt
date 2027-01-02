@@ -17,7 +17,8 @@ object LensLab {
     private val INTENSITY = f("intensity", "Intensity", 0f, 1f, 1f)
     private fun fx() = f("fx", "Focus X", 0f, 1f, 0.5f)
     private fun fy() = f("fy", "Focus Y", 0f, 1f, 0.5f)
-    private fun focusOn() = c("focusMode", "Focus on", listOf("Point", "Near", "Far", "AI subject", "Off"))
+    private fun focusOn() = c("focusMode", "Focus on", listOf("Point", "Near", "Far", "AI", "Off", "Rack"))
+    private fun pull() = f("pull", "Rack: far ↔ near", 0f, 1f, 1f, showIf = { it.param("focusMode").base.toInt() == LensScan.FOCUS_RACK })
     private fun pickAt() = LensSpec("pickAt", "Pick subject at", 0f, 0f, 0f, 2, "s", null, true) { it.param("focusMode").base.toInt() == LensScan.FOCUS_SUBJECT }
     private fun p(vararg v: Pair<String, Float>) = mapOf(*v)
 
@@ -27,7 +28,7 @@ object LensLab {
             listOf(
                 INTENSITY, c("profile", "Squeeze", listOf("1.33×", "1.5×", "1.8×", "2.0×"), 1), c("mode", "Mode", listOf("Desqueeze (wider)", "Squeeze (narrower)")),
                 c("crop", "Cinema frame", listOf("Off", "2.39:1", "2.55:1", "2.0:1", "1.85:1"), 1), f("bars", "Bar size", 0f, 1f, 1f),
-                f("bokeh", "Oval bokeh", 0f, 1f, 0.5f), focusOn(), pickAt(), fx(), fy(),
+                f("bokeh", "Oval bokeh", 0f, 1f, 0.5f), focusOn(), pull(), pickAt(), fx(), fy(),
                 f("streak", "Light streaks", 0f, 1f, 0.5f), f("streakLen", "Streak length", 0f, 1f, 0.5f), c("tint", "Streak colour", listOf("Blue", "Neutral")),
                 f("bloom", "Highlight bloom", 0f, 1f, 0.35f), f("edge", "Edge distortion", 0f, 1f, 0.3f), f("ca", "Horizontal fringing", 0f, 1f, 0.25f),
                 f("focus", "Focus distance", 0f, 1f, 0.5f), f("breathing", "Focus breathing", 0f, 1f, 0.3f), f("soft", "Optical softness", 0f, 1f, 0.2f),
@@ -43,7 +44,7 @@ object LensLab {
             listOf(
                 INTENSITY, c("profile", "Profile", listOf("Golden Era", "Silver Haze", "Bubble Glass", "Worn Coating")),
                 f("soft", "Optical softness", 0f, 1f, 0.5f), f("halation", "Halation", 0f, 1f, 0.5f), f("veil", "Veiling glare", 0f, 1f, 0.3f),
-                f("distortion", "Distortion", 0f, 1f, 0.3f), f("edge", "Edge softness", 0f, 1f, 0.4f), f("bokeh", "Vintage bokeh", 0f, 1f, 0.4f), focusOn(), pickAt(), fx(), fy(),
+                f("distortion", "Distortion", 0f, 1f, 0.3f), f("edge", "Edge softness", 0f, 1f, 0.4f), f("bokeh", "Vintage bokeh", 0f, 1f, 0.4f), focusOn(), pull(), pickAt(), fx(), fy(),
                 f("ca", "Fringing", 0f, 1f, 0.25f), f("micro", "Micro-contrast loss", 0f, 1f, 0.4f), f("rolloff", "Highlight roll-off", 0f, 1f, 0.5f),
                 f("imperf", "Imperfections", 0f, 1f, 0.3f),
             ),
@@ -69,7 +70,7 @@ object LensLab {
             listOf(
                 INTENSITY, f("focal", "Focal length", 1f, 6f, 2.5f, 1, "×"), f("compress", "Background compression", 0f, 1f, 0.6f), f("dof", "Depth of field", 0f, 1f, 0.6f),
                 c("follow", "Camera", listOf("I place it", "Follows AI subject")), f("posX", "Camera X", 0f, 1f, 0.5f), f("posY", "Camera Y", 0f, 1f, 0.5f),
-                focusOn(), pickAt(), fx(), fy(), f("edge", "Edge softness", 0f, 1f, 0.15f), f("focus", "Focus distance", 0f, 1f, 0.5f), f("breathing", "Focus breathing", 0f, 1f, 0.2f),
+                focusOn(), pull(), pickAt(), fx(), fy(), f("edge", "Edge softness", 0f, 1f, 0.15f), f("focus", "Focus distance", 0f, 1f, 0.5f), f("breathing", "Focus breathing", 0f, 1f, 0.2f),
             ),
             listOf(
                 LensPreset("85 mm", p("focal" to 1.7f, "compress" to 0.4f, "dof" to 0.45f)),
@@ -80,7 +81,7 @@ object LensLab {
         LensKind("macro", "Macro", LensKinds.GROUP_LAB,
             "Close-up magnification about the focus point, with a very thin plane of focus that falls away quickly, big bokeh and sharpened fine detail. Uses the depth map to find the focus plane when there is one; otherwise a small round area stays sharp (2D approximation).",
             listOf(
-                INTENSITY, f("mag", "Magnification", 1f, 6f, 2.2f, 1, "×"), focusOn(), pickAt(), fx(), fy(), f("offset", "Focus plane", -0.4f, 0.4f, 0f),
+                INTENSITY, f("mag", "Magnification", 1f, 6f, 2.2f, 1, "×"), focusOn(), pull(), pickAt(), fx(), fy(), f("offset", "Focus plane", -0.4f, 0.4f, 0f),
                 f("band", "Focus thickness", 0.01f, 0.4f, 0.1f), f("fall", "Fall-off", 0f, 1f, 0.5f), f("blur", "Bokeh", 0f, 1f, 0.7f),
                 f("sharp", "Detail sharpening", 0f, 1f, 0.4f), f("edge", "Edge softness", 0f, 1f, 0.25f),
             ),
@@ -106,7 +107,7 @@ object LensLab {
         LensKind("petzval", "Petzval", LensKinds.GROUP_LAB,
             "A swirly background: blur is smeared around the focus centre while a round area stays sharp, with a little edge distortion and vintage softness. With a depth map, things at the subject's distance stay sharp even outside the round area; otherwise it is a 2D approximation.",
             listOf(
-                INTENSITY, focusOn(), pickAt(), f("swirl", "Swirl", 0f, 1f, 0.7f), f("cx", "Focus centre X", 0f, 1f, 0.5f), f("cy", "Focus centre Y", 0f, 1f, 0.5f),
+                INTENSITY, focusOn(), pull(), pickAt(), f("swirl", "Swirl", 0f, 1f, 0.7f), f("cx", "Focus centre X", 0f, 1f, 0.5f), f("cy", "Focus centre Y", 0f, 1f, 0.5f),
                 f("radius", "Sharp area", 0.05f, 0.6f, 0.2f), f("sep", "Background separation", 0f, 1f, 0.7f), f("blur", "Background blur", 0f, 1f, 0.6f),
                 f("radial", "Radial blur", 0f, 1f, 0.3f), f("edge", "Edge distortion", 0f, 1f, 0.3f), f("soft", "Vintage softness", 0f, 1f, 0.25f),
             ),
@@ -143,7 +144,7 @@ object LensLab {
             "An extreme close-up, wide-angle look: near things loom large, the background falls away, edges curve, and the depth of field is shallow. It re-renders the existing frame in that style. It cannot recreate a real probe lens moving through a scene. With a depth map the perspective follows real distance; otherwise a round area stays and the rest shrinks (2D approximation).",
             listOf(
                 INTENSITY, f("fov", "Field of view", 0f, 1f, 0.6f), f("persp", "Perspective exaggeration", 0f, 1f, 0.6f), f("dist", "Edge distortion", 0f, 1f, 0.4f),
-                f("barrel", "Barrel distortion", 0f, 1f, 0.2f), f("mag", "Magnification", 1f, 4f, 1.3f, 1, "×"), focusOn(), pickAt(), fx(), fy(),
+                f("barrel", "Barrel distortion", 0f, 1f, 0.2f), f("mag", "Magnification", 1f, 4f, 1.3f, 1, "×"), focusOn(), pull(), pickAt(), fx(), fy(),
                 f("dof", "Depth of field", 0f, 1f, 0.6f), f("fall", "Focus fall-off", 0f, 1f, 0.5f), f("edge", "Edge softness", 0f, 1f, 0.3f),
             ),
             listOf(

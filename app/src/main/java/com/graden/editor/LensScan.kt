@@ -63,12 +63,22 @@ object LensScan {
         return runCatching {
             val i = r.index(us)
             val m = r.maps(i)
-            LensFrame(LensDepth(m.values, m.width, m.height), r.track.x[i], r.track.y[i], r.track.focus[i])
+            // The subject is averaged over a fifth of a second either side, which takes the jitter out; samples that jump
+            // (a cut, or another subject) are left out.
+            val t = r.cache.times
+            var x = 0f; var y = 0f; var d = 0f; var n = 0f
+            for (j in maxOf(0, i - 6)..minOf(r.track.x.size - 1, i + 6)) {
+                val w = 1f - kotlin.math.abs(t[j] - us) / 200_000f
+                if (w <= 0f || kotlin.math.abs(r.track.x[j] - r.track.x[i]) > 0.15f || kotlin.math.abs(r.track.focus[j] - r.track.focus[i]) > 0.2f) continue
+                x += r.track.x[j] * w; y += r.track.y[j] * w; d += r.track.focus[j] * w; n += w
+            }
+            if (n <= 0f) { x = r.track.x[i]; y = r.track.y[i]; d = r.track.focus[i]; n = 1f }
+            LensFrame(LensDepth(m.values, m.width, m.height), x / n, y / n, d / n)
         }.getOrNull()
     }
 
     /** Forget loaded scans (after a clip has been scanned again). */
     fun clear() = synchronized(this) { runs.clear() }
 
-    const val FOCUS_MANUAL = 0; const val FOCUS_NEAR = 1; const val FOCUS_FAR = 2; const val FOCUS_SUBJECT = 3; const val FOCUS_OFF = 4
+    const val FOCUS_MANUAL = 0; const val FOCUS_NEAR = 1; const val FOCUS_FAR = 2; const val FOCUS_SUBJECT = 3; const val FOCUS_OFF = 4; const val FOCUS_RACK = 5
 }

@@ -5285,7 +5285,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     CinemaModels.install(app, { p -> ProxyJob.beat = android.os.SystemClock.elapsedRealtime(); cinemaUi { cinemaProgress = p } }, { stop.get() }).getOrThrow()
                 }
                 cinemaUi { cinemaInstalled = true; cinemaBusy = "Analysing"; cinemaProgress = 0f }
-                val s = com.graden.editor.cinema.Settings().also { it.analysisEdge = edge; it.analysisFps = fps }
+                val s = com.graden.editor.cinema.Settings().also { it.analysisEdge = edge; it.analysisFps = fps; it.quick = forLens != null }
                 com.graden.editor.cinema.AiEngine.onNpu = false
                 com.graden.editor.cinema.ClipAnalyzer.run(app, android.net.Uri.parse(a.uri), s, stop) { p, m ->
                     ProxyJob.percent = p; ProxyJob.beat = android.os.SystemClock.elapsedRealtime()

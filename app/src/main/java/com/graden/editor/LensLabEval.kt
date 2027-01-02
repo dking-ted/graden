@@ -94,6 +94,13 @@ object LensLabEval {
             LensScan.FOCUS_OFF -> Focus(x, y, null, true)
             LensScan.FOCUS_NEAR -> Focus(x, y, env.depth?.level(0.93f) ?: depthAt(s, env, x, y), false)
             LensScan.FOCUS_FAR -> Focus(x, y, env.depth?.level(0.08f) ?: depthAt(s, env, x, y), false)
+            LensScan.FOCUS_RACK -> {
+                val depth = env.depth
+                if (depth == null) Focus(x, y, null, false) else {
+                    val far = depth.level(0.08f); val near = depth.level(0.93f)
+                    Focus(x, y, far + (near - far) * e.v("pull", us), false)
+                }
+            }
             LensScan.FOCUS_SUBJECT -> {
                 val sx = env.subjectX; val sy = env.subjectY
                 if (sx == null || sy == null) Focus(x, y, depthAt(s, env, x, y), false) else Focus(sx, sy, env.subjectD, false)
